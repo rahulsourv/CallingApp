@@ -1,0 +1,269 @@
+package com.callingapp.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.callingapp.App
+import com.callingapp.R
+import com.callingapp.data.Api
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseException
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * Phone-number sign-in: number → 6-digit SMS code → your name.
+ * SMS goes through Firebase Phone Auth when the app has a Firebase config; the server then
+ * checks Firebase's ID token. Without Firebase it falls back to the server's dev OTP mode.
+ */
+class LoginActivity : Activity() {
+
+    private val app = App.I
+    private val ui = Handler(Looper.getMainLooper())
+    private lateinit var root: ScrollView
+
+    private var phone = ""
+    private var useFirebase = false
+    private var verificationId: String? = null
+    private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
+    private var busy = false
+
+    private val firebaseReady by lazy { FirebaseApp.getApps(this).isNotEmpty() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        root = ScrollView(this).apply { setBackgroundColor(C.bg); isFillViewport = true }
+        applyInsets(root)
+        setContentView(root)
+        when {
+            app.repo.needsProfile -> showName()
+            app.repo.loggedIn -> goHome()
+            else -> showPhone()
+        }
+    }
+
+    // ---------------------------------------------------------------- screens
+
+    private fun page(): LinearLayout = vbox().apply {
+        setPadding(dp(28), dp(56), dp(28), dp(24))
+        root.removeAllViews(); root.addView(this)
+    }
+
+    private fun title(col: LinearLayout, t: String, sub: CharSequence) {
+        col.addView(label(t, 26f, C.text, bold = true))
+        col.addView(label(sub, 15f, C.sub).apply { setPadding(0, dp(8), 0, dp(32)); setLineSpacing(0f, 1.2f) })
+    }
+
+    private fun status(col: LinearLayout) = label("", 14f, C.danger).also {
+        col.addView(it, lp(MATCH, WRAP).apply { topMargin = dp(14) })
+    }
+
+    private fun showPhone() {
+        val col = page()
+        col.addView(android.widget.ImageView(this).apply { setImageResource(R.drawable.ic_launcher) }, lp(dp(64), dp(64)).apply { bottomMargin = dp(28) })
+        title(col, "Enter your phone number", "We'll send you a 6-digit code to verify it's you.")
+
+        val cc = field("+91", "+91", InputType.TYPE_CLASS_PHONE).apply {
+            gravity = Gravity.CENTER; filters = arrayOf(InputFilter.LengthFilter(5))
+        }
+        val num = field("Phone number", "", InputType.TYPE_CLASS_PHONE).apply { filters = arrayOf(InputFilter.LengthFilter(15)) }
+        col.addView(hbox().apply {
+            addView(cc, lp(dp(84), WRAP))
+            addView(num, lp(0, WRAP, 1f).apply { leftMargin = dp(10) })
+        })
+        val st = status(col)
+
+        val server = field("Server (host:port)", app.prefs.server).apply { visibility = View.GONE }
+        val serverLink = label("Server: ${app.prefs.server}", 13f, C.sub).apply {
+            setPadding(0, dp(18), 0, dp(6))
+            setOnClickListener { visibility = View.GONE; server.visibility = View.VISIBLE }
+        }
+
+        col.addView(View(this), lp(1, 0, 1f))
+        col.addView(serverLink); col.addView(server)
+        val go = pillButton("Continue") {}
+        col.addView(go, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+
+        fun submit() {
+            if (busy) return
+            val digits = (cc.text.toString() + num.text.toString()).filter { it.isDigit() }
+            val ccDigits = cc.text.toString().filter { it.isDigit() }
+            val local = num.text.toString().filter { it.isDigit() }.trimStart('0')
+            if (ccDigits.isEmpty() || local.length < 6 || digits.length > 15) {
+                st.text = "Enter a valid phone number"; return
+            }
+            phone = "+$ccDigits$local"
+            if (server.visibility == View.VISIBLE) app.prefs.server = server.text.toString().trim()
+            busy = true; st.setTextColor(C.sub); st.text = "Checking…"
+            thread {
+                try {
+                    val cfg = app.repo.api.authConfig()
+                    useFirebase = cfg.firebase && firebaseReady
+                    when {
+                        useFirebase -> ui.post { sendFirebaseCode(st) }
+                        cfg.devOtp -> { app.repo.api.otpStart(phone); ui.post { busy = false; showCode() } }
+                        else -> fail(st, if (cfg.firebase) "This app build has no Firebase config yet" else "Phone sign-in isn't set up on the server")
+                    }
+                } catch (e: Api.ApiError) { fail(st, e.message) }
+            }
+        }
+        go.setOnClickListener { submit() }
+        num.setOnEditorActionListener { _, _, _ -> submit(); true }
+        num.requestFocus()
+    }
+
+    private fun showCode() {
+        val col = page()
+        col.addView(iconButton(R.drawable.ic_back) { showPhone() }, lp(dp(48), dp(48)).apply { bottomMargin = dp(16); leftMargin = -dp(12) })
+        title(col, "Verify your number",
+            if (useFirebase) "Enter the code we sent by SMS to $phone"
+            else "Dev mode: the 6-digit code for $phone is printed in the server log.")
+
+        val code = field("", "", InputType.TYPE_CLASS_NUMBER).apply {
+            gravity = Gravity.CENTER; textSize = 28f; letterSpacing = 0.5f
+            filters = arrayOf(InputFilter.LengthFilter(6)); hint = "––––––"
+        }
+        col.addView(code, lp(MATCH, WRAP))
+        val st = status(col)
+
+        val resend = label("", 14f, C.sub).apply { gravity = Gravity.CENTER; setPadding(0, dp(24), 0, 0) }
+        col.addView(resend, lp(MATCH, WRAP))
+        var left = 30
+        val tick = object : Runnable {
+            override fun run() {
+                if (left > 0) { resend.setTextColor(C.sub); resend.text = "Resend code in 0:%02d".format(left); left--; ui.postDelayed(this, 1000) }
+                else { resend.setTextColor(C.accent); resend.text = "Resend code" }
+            }
+        }
+        ui.post(tick)
+        resend.setOnClickListener {
+            if (left > 0 || busy) return@setOnClickListener
+            left = 30; ui.post(tick)
+            if (useFirebase) sendFirebaseCode(st)
+            else thread { try { app.repo.api.otpStart(phone) } catch (e: Api.ApiError) { fail(st, e.message) } }
+        }
+
+        col.addView(View(this), lp(1, 0, 1f))
+        fun submit() {
+            val c = code.text.toString()
+            if (c.length != 6 || busy) return
+            busy = true; st.setTextColor(C.sub); st.text = "Verifying…"
+            if (useFirebase) {
+                val id = verificationId ?: return fail(st, "Ask for a new code")
+                signInFirebase(PhoneAuthProvider.getCredential(id, c), st)
+            } else thread {
+                try { val s = app.repo.api.otpVerify(phone, c); ui.post { onSession(s) } }
+                catch (e: Api.ApiError) { fail(st, e.message) }
+            }
+        }
+        col.addView(pillButton("Verify") { submit() }, lp(MATCH, WRAP))
+        code.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { if (s?.length == 6) submit() }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        })
+        code.requestFocus()
+        showKeyboard(code)
+    }
+
+    private fun showName() {
+        val col = page()
+        title(col, "Your profile", "Add your name so friends know it's you.")
+        val nameAv = avatar(app.prefs.displayName.takeIf { !it.startsWith("+") } ?: "?", app.prefs.userId, 96)
+        col.addView(nameAv, LinearLayout.LayoutParams(dp(96), dp(96)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(28) })
+        val name = field("Your name", app.prefs.displayName.takeIf { !it.startsWith("+") } ?: "",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS).apply { filters = arrayOf(InputFilter.LengthFilter(40)) }
+        col.addView(name)
+        val st = status(col)
+        col.addView(View(this), lp(1, 0, 1f))
+        fun submit() {
+            val n = name.text.toString().trim()
+            if (n.isEmpty() || busy) { if (n.isEmpty()) st.text = "Enter your name"; return }
+            busy = true; st.setTextColor(C.sub); st.text = "Saving…"
+            thread {
+                try { val u = app.repo.api.setName(n); ui.post { app.repo.onProfile(u); goHome() } }
+                catch (e: Api.ApiError) { fail(st, e.message) }
+            }
+        }
+        col.addView(pillButton("Done") { submit() }, lp(MATCH, WRAP))
+        name.setOnEditorActionListener { _, _, _ -> submit(); true }
+        name.requestFocus()
+    }
+
+    // ---------------------------------------------------------------- Firebase
+
+    private fun sendFirebaseCode(st: TextView) {
+        val cb = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            // Android read the SMS itself (or instant verification): no typing needed.
+            override fun onVerificationCompleted(cred: PhoneAuthCredential) { busy = true; signInFirebase(cred, st) }
+            override fun onVerificationFailed(e: FirebaseException) { fail(st, e.message ?: "Couldn't send the code") }
+            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                val first = verificationId == null
+                verificationId = id; resendToken = token; busy = false
+                if (first) showCode()
+            }
+        }
+        val opts = PhoneAuthOptions.newBuilder(FirebaseAuth.getInstance())
+            .setPhoneNumber(phone).setTimeout(60L, TimeUnit.SECONDS).setActivity(this).setCallbacks(cb)
+        resendToken?.let { opts.setForceResendingToken(it) }
+        PhoneAuthProvider.verifyPhoneNumber(opts.build())
+    }
+
+    private fun signInFirebase(cred: PhoneAuthCredential, st: TextView) {
+        val auth = FirebaseAuth.getInstance()
+        auth.signInWithCredential(cred).addOnCompleteListener(this) { t ->
+            val user = t.result?.user
+            if (!t.isSuccessful || user == null) return@addOnCompleteListener fail(st, "Wrong or expired code")
+            user.getIdToken(true).addOnCompleteListener(this) { tt ->
+                val idToken = tt.result?.token
+                if (!tt.isSuccessful || idToken == null) return@addOnCompleteListener fail(st, "Verification failed, try again")
+                thread {
+                    try {
+                        val s = app.repo.api.firebaseLogin(idToken)
+                        auth.signOut() // our own server session takes over from here
+                        ui.post { onSession(s) }
+                    } catch (e: Api.ApiError) { fail(st, e.message) }
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun onSession(s: Api.Session) {
+        busy = false
+        app.repo.onLoggedIn(s)
+        if (s.isNew || app.repo.needsProfile) showName() else goHome()
+    }
+
+    private fun fail(st: TextView, msg: String?) {
+        ui.post { busy = false; st.setTextColor(C.danger); st.text = msg ?: "Something went wrong" }
+        Unit
+    }
+
+    private fun showKeyboard(v: EditText) = v.post {
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun goHome() {
+        startActivity(Intent(this, HomeActivity::class.java))
+        finish()
+    }
+}

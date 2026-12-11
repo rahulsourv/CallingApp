@@ -1,0 +1,450 @@
+package com.callingapp.call
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import android.view.Surface
+import com.callingapp.media.AudioEngine
+import com.callingapp.media.CameraSource
+import com.callingapp.media.EncodeConfig
+import com.callingapp.media.VideoDecoder
+import com.callingapp.media.VideoEncoder
+import com.callingapp.media.ScreenSource
+import com.callingapp.net.FrameAssembler
+import com.callingapp.net.Proto
+import com.callingapp.net.Stats
+import com.callingapp.net.StreamConfig
+import com.callingapp.net.Transport
+import java.net.InetSocketAddress
+import java.nio.ByteBuffer
+import kotlin.random.Random
+
+/** Everything a session needs to know about what to send/receive and how to reach the peer. */
+data class MediaPlan(
+    val enc: EncodeConfig?, // null = don't send video
+    val cameraId: String?,
+    val sensorOrientation: Int,
+    val receiveVideo: Boolean,
+    val audio: Boolean,
+    val speaker: Boolean,
+    val fixedPeer: InetSocketAddress? = null, // lab/loopback: skip connectivity checks
+    val directCandidates: List<InetSocketAddress> = emptyList(),
+    val relay: InetSocketAddress? = null,
+    val relayToken: String = "",
+    val relaySide: Int = 0,
+    val relayMaxBitrate: Int = 8_000_000,
+    val simulatedLoss: Double = 0.0,
+    val pacingFactor: Double = 3.0,
+)
+
+/**
+ * One call's media: camera -> encoder -> our UDP protocol -> peer, peer -> assembler -> decoder -> screen,
+ * plus audio both ways.
+ *
+ * Path selection (our own small "ICE"): probe every direct address of the peer (same Wi-Fi = best quality)
+ * while binding to our relay. Direct wins if it answers; otherwise media goes through the relay, and we keep
+ * probing so we can upgrade to direct later.
+ */
+class CallSession(
+    private val ctx: Context,
+    private val transport: Transport,
+    private val plan: MediaPlan,
+    val stats: Stats,
+    private val events: Events,
+) : Transport.Listener, VideoEncoder.Listener, FrameAssembler.Output {
+
+    interface Events {
+        fun onRemoteVideoSize(width: Int, height: Int, screen: Boolean)
+        fun onShareStopped() {}
+        fun onConnected(path: String)
+        fun onFatal(message: String)
+        fun onMediaTimeout()
+    }
+
+    private val assembler = FrameAssembler(stats, this)
+    @Volatile private var encoder: VideoEncoder? = null
+    private var camera: CameraSource? = null
+    private var screen: ScreenSource? = null
+    @Volatile private var activeEnc: EncodeConfig? = plan.enc
+    private var localPreview: Surface? = null
+    private var lastRemoteCfg: StreamConfig? = null
+    private val decoderLock = Any()
+    val sharing get() = screen != null
+    private var audio: AudioEngine? = null
+    @Volatile private var decoder: VideoDecoder? = null
+    @Volatile private var remoteSurface: Surface? = null
+
+    private var csd: ByteArray? = null
+    private var frameId = 0
+    private var lastKeyReqNs = 0L
+    private var lastPingNs = 0L
+    private var bestRttUs = Long.MAX_VALUE
+    private val ctrl = ByteArray(Proto.MAX_DATAGRAM)
+    private var tsToElapsedUs: Long = Long.MIN_VALUE
+
+    // connectivity
+    private val startNs = System.nanoTime()
+    @Volatile var path = "connecting"; private set
+    private var directPeer: InetSocketAddress? = null
+    private var relayBound = false
+    private var lastProbeNs = 0L
+    private var lastBindNs = 0L
+    private val nonce = Random.nextLong()
+    @Volatile private var lastMediaRxNs = System.nanoTime()
+    private var connectedNotified = false
+    @Volatile private var stopped = false
+
+    val txDesc: String
+        get() = activeEnc?.let {
+            val codec = if (it.mime.endsWith("hevc")) "HEVC" else "H.264"
+            val src = if (it.screen) "SCREEN" else "cam${camera?.fpsRange ?: ""}"
+            "$codec ${it.width}x${it.height}@${it.fps} $src ${currentBitrate / 1_000_000.0} Mbps ${if (it.cbr) "CBR" else "VBR"}"
+        } ?: "audio only"
+
+    @Volatile private var currentBitrate = plan.enc?.bitrate ?: 0
+
+    fun start(localPreview: Surface?, remote: Surface?) {
+        remoteSurface = remote
+        transport.simulatedLoss = plan.simulatedLoss
+        transport.pacingBps = pacingFor(currentBitrate)
+        transport.listener = this
+        transport.start()
+
+        plan.fixedPeer?.let { transport.peer = it; setConnected("fixed") }
+
+        this.localPreview = localPreview
+        startCamera()
+        if (plan.audio) {
+            audio = AudioEngine(ctx) { p, n -> transport.sendControl(p, n) }.also { it.start(plan.speaker) }
+        }
+    }
+
+    // ------------------------------------------------------------------ video sources (main thread)
+
+    private fun startCamera() {
+        val cfg = plan.enc ?: return
+        val camId = plan.cameraId ?: return
+        activeEnc = cfg.copy(bitrate = currentBitrate.takeIf { it > 0 } ?: cfg.bitrate)
+        val enc = VideoEncoder(activeEnc!!, this)
+        enc.start()
+        encoder = enc
+        openCamera(camId, cfg.fps, enc)
+    }
+
+    private fun openCamera(camId: String, fps: Int, enc: VideoEncoder) {
+        camera?.close()
+        val cam = CameraSource(ctx, camId, fps) { events.onFatal(it) }
+        cam.open(listOfNotNull(localPreview, enc.inputSurface))
+        camera = cam
+    }
+
+    private fun stopVideoSource() {
+        screen?.stop(); screen = null
+        camera?.close(); camera = null
+        encoder?.stop(); encoder = null
+        csd = null
+        tsToElapsedUs = Long.MIN_VALUE // the new source may use a different clock
+    }
+
+    /** Replace the camera with the phone screen (Discord-style "Share screen"). */
+    fun startScreenShare(projection: android.media.projection.MediaProjection, cfg: EncodeConfig, dpi: Int) {
+        if (stopped) { projection.stop(); return }
+        stopVideoSource()
+        var c = cfg
+        if (path == "relay" && c.bitrate > plan.relayMaxBitrate) c = c.copy(bitrate = plan.relayMaxBitrate)
+        activeEnc = c
+        currentBitrate = c.bitrate
+        transport.pacingBps = pacingFor(c.bitrate)
+        val enc = VideoEncoder(c, this)
+        enc.start()
+        encoder = enc
+        val src = ScreenSource(projection, c.width, c.height, dpi) { stopScreenShare(); events.onShareStopped() }
+        src.start(enc.inputSurface)
+        screen = src
+    }
+
+    /** Back to the camera. */
+    fun stopScreenShare() {
+        if (screen == null || stopped) return
+        stopVideoSource()
+        currentBitrate = plan.enc?.bitrate ?: 0
+        if (path == "relay") capBitrateForRelay()
+        transport.pacingBps = pacingFor(currentBitrate)
+        startCamera()
+    }
+
+    /** Activity surfaces come and go (app to background and back); keep media flowing without them. */
+    fun setSurfaces(local: Surface?, remote: Surface?) {
+        if (stopped) return
+        if (local !== localPreview) {
+            localPreview = local
+            val enc = encoder
+            if (screen == null && camera != null && enc != null && plan.cameraId != null) openCamera(plan.cameraId, plan.enc!!.fps, enc)
+        }
+        synchronized(decoderLock) {
+            if (remote === remoteSurface) return
+            remoteSurface = remote
+            decoder?.release(); decoder = null
+            val cfg = lastRemoteCfg
+            if (remote != null && cfg != null) {
+                createDecoder(cfg, remote)
+                assembler.requestResync()
+                requestKeyFrame()
+            }
+        }
+    }
+
+    fun stop() {
+        stopped = true
+        screen?.stop(); screen = null
+        camera?.close(); camera = null
+        encoder?.stop(); encoder = null
+        audio?.stop(); audio = null
+        transport.listener = null
+        transport.close()
+        synchronized(decoderLock) { decoder?.release(); decoder = null }
+    }
+
+    fun forceKeyFrame() { encoder?.requestKeyFrame() }
+    fun setMuted(m: Boolean) { audio?.muted = m }
+    fun setSpeaker(on: Boolean) { audio?.setSpeaker(on) }
+
+    fun setBitrate(bps: Int) {
+        currentBitrate = bps
+        encoder?.setBitrate(bps)
+        transport.pacingBps = pacingFor(bps)
+    }
+
+    private fun pacingFor(bps: Int) = (bps * plan.pacingFactor).toLong().coerceAtLeast(10_000_000L)
+
+    private fun setConnected(p: String) {
+        path = p
+        stats.pathDesc = p
+        if (!connectedNotified) {
+            connectedNotified = true
+            lastMediaRxNs = System.nanoTime()
+            events.onConnected(p)
+        }
+    }
+
+    // ------------------------------------------------------------------ connectivity (receive thread)
+
+    private fun probe(type: Byte, to: InetSocketAddress) {
+        val bb = ByteBuffer.wrap(ctrl)
+        bb.put(type); bb.put(0); bb.putLong(nonce)
+        transport.sendTo(to, ctrl, bb.position())
+    }
+
+    private fun bindRelay() {
+        val r = plan.relay ?: return
+        val tok = plan.relayToken.toByteArray()
+        if (tok.size != 16) return
+        val p = ByteArray(18)
+        p[0] = Proto.RELAY_BIND; p[1] = plan.relaySide.toByte()
+        System.arraycopy(tok, 0, p, 2, 16)
+        transport.sendTo(r, p)
+    }
+
+    private fun connectivityTick(now: Long) {
+        if (plan.fixedPeer != null) return
+        val sinceStart = now - startNs
+        // Probe direct candidates often at first, then slowly (to upgrade relay -> direct later).
+        val probeEvery = if (directPeer == null && sinceStart < 3_000_000_000L) 100_000_000L else 1_000_000_000L
+        if (directPeer == null && sinceStart < 30_000_000_000L && now - lastProbeNs > probeEvery) {
+            lastProbeNs = now
+            plan.directCandidates.forEach { probe(Proto.T_PROBE, it) }
+        }
+        // Relay binding doubles as NAT keepalive.
+        val bindEvery = if (relayBound) 2_000_000_000L else 250_000_000L
+        if (plan.relay != null && now - lastBindNs > bindEvery) {
+            lastBindNs = now
+            bindRelay()
+        }
+        if (directPeer == null && relayBound && path != "relay" && sinceStart > 1_500_000_000L) {
+            transport.peer = plan.relay
+            capBitrateForRelay()
+            setConnected("relay")
+        }
+        if (connectedNotified && now - lastMediaRxNs > 20_000_000_000L) {
+            lastMediaRxNs = now
+            events.onMediaTimeout()
+        }
+    }
+
+    private fun capBitrateForRelay() {
+        if (currentBitrate > plan.relayMaxBitrate) setBitrate(plan.relayMaxBitrate)
+    }
+
+    private fun onDirect(from: InetSocketAddress) {
+        if (directPeer != null) return
+        directPeer = from
+        transport.peer = from
+        activeEnc?.let { if (currentBitrate < it.bitrate) setBitrate(it.bitrate) }
+        if (connectedNotified) { path = "direct"; stats.pathDesc = "direct ${from.address.hostAddress}" }
+        else setConnected("direct ${from.address.hostAddress}")
+        forceKeyFrame()
+    }
+
+    // ------------------------------------------------------------------ encoder thread
+
+    override fun onCodecConfig(csd: ByteArray) {
+        this.csd = csd
+        transport.sendConfig(streamConfig(csd))
+    }
+
+    override fun onEncodedFrame(data: ByteArray, keyFrame: Boolean, ptsUs: Long) {
+        if (tsToElapsedUs == Long.MIN_VALUE) {
+            val real = SystemClock.elapsedRealtimeNanos() / 1000
+            val mono = System.nanoTime() / 1000
+            tsToElapsedUs = if (kotlin.math.abs(real - ptsUs) <= kotlin.math.abs(mono - ptsUs)) 0L else real - mono
+        }
+        if (keyFrame) {
+            csd?.let { transport.sendConfig(streamConfig(it)) }
+            stats.encKeyFrames.incrementAndGet()
+        }
+        stats.encFrames.incrementAndGet()
+        stats.encBytes.addAndGet(data.size.toLong())
+        transport.sendVideoFrame(frameId++, data, keyFrame, ptsUs + tsToElapsedUs)
+    }
+
+    override fun onEncoderError(e: Exception) = events.onFatal("Encoder error: ${e.message}")
+
+    private fun streamConfig(csd: ByteArray): StreamConfig {
+        val e = activeEnc!!
+        return StreamConfig(
+            codec = StreamConfig.codecId(e.mime),
+            width = e.width,
+            height = e.height,
+            rotation = if (e.screen) 0 else plan.sensorOrientation,
+            fps = e.fps,
+            csd = csd,
+            screen = e.screen,
+        )
+    }
+
+    // ------------------------------------------------------------------ receive thread
+
+    override fun onPacket(buf: ByteArray, len: Int, from: InetSocketAddress) {
+        val now = System.nanoTime()
+        when (buf[0]) {
+            Proto.T_VIDEO, Proto.T_CONFIG -> {
+                lastMediaRxNs = now
+                if (plan.receiveVideo) assembler.onPacket(buf, len, now)
+            }
+            Proto.T_AUDIO -> { lastMediaRxNs = now; audio?.onPacket(buf, len) }
+            Proto.T_NACK -> {
+                val bb = ByteBuffer.wrap(buf, 2, len - 2)
+                val n = (bb.getShort().toInt() and 0xFFFF).coerceAtMost((len - 4) / 4)
+                val seqs = IntArray(n) { bb.getInt() }
+                transport.retransmit(seqs, n)
+            }
+            Proto.T_PLI -> {
+                stats.pliReceived.incrementAndGet()
+                if (now - lastKeyReqNs > 150_000_000L) {
+                    lastKeyReqNs = now
+                    encoder?.requestKeyFrame()
+                }
+            }
+            Proto.T_PING -> {
+                lastMediaRxNs = now
+                val t0 = ByteBuffer.wrap(buf, 2, 8).getLong()
+                val bb = ByteBuffer.wrap(ctrl)
+                bb.put(Proto.T_PONG); bb.put(0); bb.putLong(t0); bb.putLong(nowUs())
+                transport.sendControl(ctrl, bb.position())
+            }
+            Proto.T_PONG -> onPong(buf)
+            Proto.T_PROBE -> {
+                if (len >= 10 && ByteBuffer.wrap(buf, 2, 8).getLong() == nonce) return // our own probe (loopback)
+                probe(Proto.T_PROBE_ACK, from)
+                if (directPeer == null) probe(Proto.T_PROBE, from) // peer-reflexive: confirm the reverse direction
+            }
+            Proto.T_PROBE_ACK -> onDirect(from)
+            Proto.RELAY_BOUND -> relayBound = true
+        }
+    }
+
+    private fun onPong(buf: ByteArray) {
+        val bb = ByteBuffer.wrap(buf, 2, 16)
+        val t0 = bb.getLong(); val t1 = bb.getLong()
+        val rtt = nowUs() - t0
+        if (rtt !in 0..5_000_000) return
+        stats.rttUs = if (stats.rttUs == 0L) rtt else (stats.rttUs * 7 + rtt) / 8
+        assembler.rttNs = stats.rttUs * 1000
+        if (rtt <= bestRttUs * 5 / 4 + 200) {
+            bestRttUs = minOf(bestRttUs, rtt)
+            val off = t1 - (t0 + rtt / 2)
+            stats.clockOffsetUs = if (stats.clockOffsetUs == 0L) off else (stats.clockOffsetUs * 3 + off) / 4
+        }
+    }
+
+    override fun onTick(nowNs: Long) {
+        connectivityTick(nowNs)
+        if (transport.peer == null) return
+        assembler.onTick(nowNs)
+        if (nowNs - lastPingNs > 500_000_000L) {
+            lastPingNs = nowNs
+            val bb = ByteBuffer.wrap(ctrl)
+            bb.put(Proto.T_PING); bb.put(0); bb.putLong(nowUs())
+            transport.sendControl(ctrl, bb.position())
+        }
+    }
+
+    override fun onStreamConfig(cfg: StreamConfig) {
+        if (stopped) return
+        Log.i(TAG, "remote stream ${cfg.codecLabel} ${cfg.width}x${cfg.height}@${cfg.fps} rot=${cfg.rotation} screen=${cfg.screen}")
+        synchronized(decoderLock) {
+            lastRemoteCfg = cfg
+            decoder?.release(); decoder = null
+            val surface = remoteSurface ?: return
+            createDecoder(cfg, surface)
+        }
+    }
+
+    private fun createDecoder(cfg: StreamConfig, surface: Surface) {
+        val dec = VideoDecoder(cfg, surface) { captureUs -> onRendered(captureUs) }
+        try {
+            dec.start()
+            decoder = dec
+            stats.rxDesc = "${cfg.codecLabel} ${cfg.width}x${cfg.height}@${cfg.fps}${if (cfg.screen) " SCREEN" else ""}  ${dec.name}${if (dec.lowLatency) " LL" else ""}"
+            val rotated = cfg.rotation % 180 != 0
+            events.onRemoteVideoSize(if (rotated) cfg.height else cfg.width, if (rotated) cfg.width else cfg.height, cfg.screen)
+        } catch (e: Exception) {
+            try { dec.release() } catch (_: Exception) {}
+            events.onFatal("Decoder failed: ${e.message}")
+        }
+    }
+
+    override fun onFrame(data: ByteArray, keyFrame: Boolean, captureUs: Long) {
+        synchronized(decoderLock) {
+            try { decoder?.submit(data, keyFrame, captureUs) } catch (_: IllegalStateException) {}
+        }
+    }
+
+    override fun sendNack(seqs: IntArray, n: Int) {
+        val bb = ByteBuffer.wrap(ctrl)
+        bb.put(Proto.T_NACK); bb.put(0); bb.putShort(n.toShort())
+        for (i in 0 until n) bb.putInt(seqs[i])
+        transport.sendControl(ctrl, bb.position())
+        stats.nackPackets.incrementAndGet()
+    }
+
+    override fun requestKeyFrame() {
+        if (plan.receiveVideo) transport.sendControl(byteArrayOf(Proto.T_PLI, 0))
+    }
+
+    // ------------------------------------------------------------------ decoder thread
+
+    private fun onRendered(captureUs: Long) {
+        stats.decFrames.incrementAndGet()
+        val lat = nowUs() - (captureUs - stats.clockOffsetUs)
+        stats.lastRawLatencyUs = lat
+        if (lat in 0..5_000_000) {
+            stats.latencySumUs.addAndGet(lat)
+            stats.latencyCount.incrementAndGet()
+        }
+    }
+
+    private fun nowUs() = SystemClock.elapsedRealtimeNanos() / 1000
+
+    companion object { private const val TAG = "CallSession" }
+}

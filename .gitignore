@@ -1,0 +1,22 @@
+# Android / Gradle
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+*.apk
+*.aab
+
+# Secrets and per-developer config
+google-services.json
+*.jks
+*.keystore
+.env
+
+# Server binaries and live data (contains users' messages and session tokens)
+server/*.exe
+server/*.exe~
+server/data.json
+server/data.json.tmp

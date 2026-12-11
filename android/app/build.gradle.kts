@@ -1,0 +1,39 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "com.callingapp"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.callingapp"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 2
+        versionName = "0.2"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// Firebase Phone Auth turns on when app/google-services.json is present (download it from the
+// Firebase console). Without it the app builds anyway and uses the server's dev OTP mode.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
+dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
+    implementation("com.google.firebase:firebase-auth")
+}
