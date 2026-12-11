@@ -70,7 +70,7 @@ Android cuts a backgrounded app's network, so the server wakes phones with Fireb
 1. Firebase console > Project settings > **Service accounts** > **Generate new private key**. Keep the file private.
 2. Render dashboard > the callingapp service > **Environment** > add `FIREBASE_SERVICE_ACCOUNT` and paste
    the whole JSON file as the value. Save; Render redeploys.
-3. `GET /api/config` then shows `"push": true`.
+3. `GET /api/auth/config` then shows `"push": true`.
 
 Messages to a phone whose app isn't on screen come as notifications; a call to a sleeping phone waits up
 to 40 s for it to wake and connect, then rings full screen.
