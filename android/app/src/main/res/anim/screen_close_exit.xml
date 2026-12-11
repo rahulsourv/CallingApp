@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@interpolator/power2_in_out" android:duration="360">
+    <translate android:fromXDelta="0" android:toXDelta="22%" />
+    <alpha android:fromAlpha="1" android:toAlpha="0" />
+</set>

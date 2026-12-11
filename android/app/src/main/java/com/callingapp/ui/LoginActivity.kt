@@ -71,6 +71,7 @@ class LoginActivity : Activity() {
     private fun page(): LinearLayout = vbox().apply {
         setPadding(dp(28), dp(56), dp(28), dp(24))
         root.removeAllViews(); root.addView(this)
+        post { staggerChildren(each = 65, y = 26f) } // every screen builds in like a GSAP timeline
     }
 
     private fun title(col: LinearLayout, t: String, sub: CharSequence) {

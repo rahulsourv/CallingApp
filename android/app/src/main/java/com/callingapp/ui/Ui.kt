@@ -63,28 +63,57 @@ object C {
  * a bright inner rim (light catching the edge) and a faint outer hairline. Pair with elevation for
  * the soft floating shadow. dark = on video / dark backgrounds.
  */
-fun glass(radius: Float, darkGlass: Boolean = false, tint: Int? = null): android.graphics.drawable.Drawable {
-    val dark = darkGlass || C.isDark
-    val fill = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-        if (tint != null) intArrayOf(lighten(tint, 0.22f), tint)
-        else if (dark) intArrayOf(0x33FFFFFF, 0x14FFFFFF) else intArrayOf(0xFFFFFFFF.toInt(), 0xF2F6F8F9.toInt())).apply {
-        cornerRadius = radius
-        setStroke(1, if (dark) 0x40000000 else 0x14000000)
+fun glass(radius: Float, darkGlass: Boolean = false, tint: Int? = null): android.graphics.drawable.Drawable =
+    LiquidGlass(radius, darkGlass || C.isDark, tint)
+
+/**
+ * Liquid glass, like Apple's: a see-through body, a specular rim that is bright where light hits
+ * (top-left and bottom-right corners) and fades along the sides, a soft top shine and a faint
+ * glow along the bottom edge where light bounces back inside the glass.
+ */
+class LiquidGlass(private val radius: Float, private val dark: Boolean, private val tint: Int?) : android.graphics.drawable.Drawable() {
+    private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val shine = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val glow = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val rim = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
+    private val edge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 1f }
+    private val r = android.graphics.RectF()
+
+    override fun onBoundsChange(b: android.graphics.Rect) {
+        val w = b.width().toFloat(); val h = b.height().toFloat()
+        r.set(b)
+        val clamp = android.graphics.Shader.TileMode.CLAMP
+        fill.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.bottom.toFloat(),
+            if (tint != null) intArrayOf(lighten(tint, 0.28f), tint) else if (dark) intArrayOf(0x2EFFFFFF, 0x0FFFFFFF) else intArrayOf(0xFFFFFFFF.toInt(), 0xF0F6F8F9.toInt()),
+            null, clamp)
+        shine.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.top + h * 0.5f,
+            if (tint != null || dark) 0x38FFFFFF else 0x99FFFFFF.toInt(), 0x00FFFFFF, clamp)
+        glow.shader = android.graphics.LinearGradient(0f, b.bottom.toFloat(), 0f, b.bottom - h * 0.35f,
+            if (tint != null) 0x26FFFFFF else 0x14FFFFFF, 0x00FFFFFF, clamp)
+        rim.strokeWidth = maxOf(1.5f, minOf(w, h) / 40f)
+        val hi = if (tint != null) 0xA6FFFFFF.toInt() else if (dark) 0x8CFFFFFF.toInt() else 0xFFFFFFFF.toInt()
+        val lo = if (tint != null) 0x26FFFFFF else if (dark) 0x14FFFFFF else 0x80FFFFFF.toInt()
+        val mid = if (tint != null) 0x4DFFFFFF else if (dark) 0x40FFFFFF else 0xCCFFFFFF.toInt()
+        rim.shader = android.graphics.LinearGradient(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(),
+            intArrayOf(hi, lo, lo, mid), floatArrayOf(0f, 0.38f, 0.62f, 1f), clamp)
+        edge.color = if (dark) 0x59000000 else 0x14000000
     }
-    val rim = GradientDrawable().apply {
-        cornerRadius = radius
-        setStroke(2, if (tint != null) 0x59FFFFFF else if (dark) 0x66FFFFFF else 0xFFFFFFFF.toInt())
+
+    override fun draw(c: android.graphics.Canvas) {
+        val rad = minOf(radius, r.height() / 2)
+        c.drawRoundRect(r, rad, rad, fill)
+        c.drawRoundRect(r, rad, rad, shine)
+        c.drawRoundRect(r, rad, rad, glow)
+        c.drawRoundRect(r, rad, rad, edge)
+        val i = rim.strokeWidth / 2 + 0.5f
+        c.drawRoundRect(r.left + i, r.top + i, r.right - i, r.bottom - i, rad - i, rad - i, rim)
     }
-    val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-        intArrayOf(if (dark || tint != null) 0x40FFFFFF else 0x99FFFFFF.toInt(), 0x00FFFFFF)).apply {
-        cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
-    }
-    return android.graphics.drawable.LayerDrawable(arrayOf(fill, rim, shine)).apply {
-        setLayerInset(1, 1, 1, 1, 1)
-        setLayerInset(2, 2, 2, 2, 0)
-        setLayerGravity(2, Gravity.TOP or Gravity.FILL_HORIZONTAL)
-        setLayerHeight(2, 0) // set in View via glassShine()
-    }
+
+    override fun getOutline(o: android.graphics.Outline) = o.setRoundRect(bounds, minOf(radius, bounds.height() / 2f))
+    override fun setAlpha(a: Int) = Unit
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) = Unit
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }
 
 private fun lighten(c: Int, f: Float): Int {
@@ -97,13 +126,10 @@ private fun lighten(c: Int, f: Float): Int {
 /** Apply glass() as the view's background (with ripple and floating shadow). */
 fun View.glassBg(radiusDp: Int, dark: Boolean = false, tint: Int? = null, elevationDp: Int = 4) {
     val d = context.resources.displayMetrics.density
-    val g = glass(radiusDp * d, dark, tint) as android.graphics.drawable.LayerDrawable
-    background = RippleDrawable(ColorStateList.valueOf(if (tint != null) 0x33000000 else 0x33FFFFFF), g, null)
+    val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = radiusDp * d }
+    background = RippleDrawable(ColorStateList.valueOf(if (tint != null) 0x33000000 else 0x33FFFFFF), glass(radiusDp * d, dark, tint), mask)
     elevation = elevationDp * d
-    addOnLayoutChangeListener { v, _, top, _, bottom, _, ot, _, ob ->
-        if (bottom - top != ob - ot) { g.setLayerHeight(2, (v.height * 0.5f).toInt()); v.invalidate() }
-    }
-    post { g.setLayerHeight(2, (height * 0.5f).toInt()); invalidate() }
+    pressScale()
 }
 
 fun Context.dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()

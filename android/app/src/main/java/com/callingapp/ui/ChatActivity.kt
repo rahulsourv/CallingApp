@@ -40,6 +40,8 @@ class ChatActivity : Activity() {
     private var convId = 0L
     private var conv: Conv? = null
     private var items = listOf<Item>()
+    private var animateFrom = Int.MAX_VALUE // rows at or after this index fly in (new messages)
+    private var loadedOnce = false
     private var readFloor = 0L
     private var deliveredFloor = 0L
     private lateinit var adapter: BaseAdapter
@@ -80,6 +82,8 @@ class ChatActivity : Activity() {
             setPadding(dp(10), dp(4), dp(10), dp(8))
             clipToPadding = false
             selector = android.graphics.drawable.ColorDrawable(0)
+            staggerLayout(dy = 30f)
+            layoutAnimation.delay = 0.04f
         }
         adapter = object : BaseAdapter() {
             override fun getCount() = items.size
@@ -87,7 +91,10 @@ class ChatActivity : Activity() {
             override fun getItemId(p: Int) = p.toLong()
             override fun getView(p: Int, convertView: View?, parent: ViewGroup?): View = when (val it = items[p]) {
                 is Item.Day -> dayChip(it.text)
-                is Item.M -> bubble(it.m)
+                is Item.M -> bubble(it.m).also { v ->
+                    // a new message springs up: back.out, from the side it belongs to
+                    if (p >= animateFrom) v.from(y = 40f, x = if (it.m.from == repo.me) 24f else -24f, scale = 0.86f, duration = 620, ease = Ease.backOut)
+                }
             }
         }
         list.adapter = adapter
@@ -139,6 +146,8 @@ class ChatActivity : Activity() {
 
         applyInsets(col)
         setContentView(col)
+        top.from(y = -30f, alpha = 0f, duration = 700, ease = Ease.expoOut)
+        inputRow.from(y = 40f, alpha = 0f, duration = 800, delay = 120, ease = Ease.expoOut)
     }
 
     override fun onResume() {
@@ -173,8 +182,11 @@ class ChatActivity : Activity() {
             lastTs = m.ts
             out += Item.M(m)
         }
+        animateFrom = if (loadedOnce && out.size > items.size) items.size else Int.MAX_VALUE
+        loadedOnce = true
         items = out
         adapter.notifyDataSetChanged()
+        list.post { animateFrom = Int.MAX_VALUE }
     }
 
     private fun updateHeader() {

@@ -135,10 +135,20 @@ func NewStore(path string, db *MongoStore) *Store {
 		convs: map[int64]*Conv{}, tokens: map[string]int64{}, clientID: map[string]int64{},
 		db: db, dirtyUsers: map[int64]bool{}, dirtyConvs: map[int64]bool{}, newTokens: map[string]int64{}}
 	var snap *snapshot
+	imported := false
 	if db != nil {
 		var err error
 		if snap, err = db.Load(); err != nil {
 			log.Fatalf("MongoDB load: %v", err)
+		}
+		// First run on an empty database: bring over the local JSON data once.
+		if len(snap.Users) == 0 {
+			if b, err := os.ReadFile(path); err == nil {
+				var fs snapshot
+				if json.Unmarshal(b, &fs) == nil && len(fs.Users) > 0 {
+					snap, imported = &fs, true
+				}
+			}
 		}
 	} else if b, err := os.ReadFile(path); err == nil {
 		snap = &snapshot{}
@@ -174,6 +184,20 @@ func NewStore(path string, db *MongoStore) *Store {
 			s.tokens[h] = id
 		}
 		s.savedEvent = len(s.events)
+		if imported {
+			s.savedEvent = 0
+			for id := range s.users {
+				s.dirtyUsers[id] = true
+			}
+			for id := range s.convs {
+				s.dirtyConvs[id] = true
+			}
+			for h, id := range s.tokens {
+				s.newTokens[h] = id
+			}
+			s.dirty = true
+			log.Printf("MongoDB was empty: importing %s", path)
+		}
 		log.Printf("loaded %d users, %d conversations, %d events", len(s.users), len(s.convs), len(s.events))
 	}
 	go s.flushLoop()

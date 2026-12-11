@@ -18,6 +18,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -79,6 +80,7 @@ class CallActivity : Activity() {
     private var dragging = false
 
     private var showStats = false
+    private var firstBar = true
     private var controlsVisible = true
     private var builtFor: String? = null
     private var builtState: State? = null
@@ -117,12 +119,13 @@ class CallActivity : Activity() {
         // Centered avatar + name + status: while ringing/connecting, and for voice calls.
         waiting = vbox().apply {
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(avatar(name, c.peer, 112).apply { background = ringCircle(C.avatar(c.peer), C.accent, dp(3)) })
+            addView(avatar(name, c.peer, 112).apply { background = ringCircle(C.avatar(c.peer), C.accent, dp(3)); breathe(1.05f, 2200) })
             addView(label(name, 28f, Color.WHITE, bold = true, lines = 1).apply { setPadding(0, dp(20), 0, dp(4)) }, LinearLayout.LayoutParams(WRAP, WRAP))
         }
         waitingStatus = label("", 16f, 0xFFB8B8B8.toInt())
         waiting.addView(waitingStatus, LinearLayout.LayoutParams(WRAP, WRAP))
         root.addView(waiting, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER).apply { bottomMargin = dp(120) })
+        waiting.post { waiting.staggerChildren(each = 90, y = 24f) }
 
         // Top bar over video: minimise · name + timer/path · stats.
         topBar = FrameLayout(this).apply {
@@ -206,6 +209,7 @@ class CallActivity : Activity() {
         t.addView(FrameLayout(this).apply { clipChildren = true; addView(sf, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER)) })
         root.addView(t, FrameLayout.LayoutParams(dp(TILE_W), dp(TILE_H), Gravity.TOP or Gravity.START))
         tile = t; smallFrame = sf; smallView = small
+        firstBar = true
         tileTouch(t)
 
         calls.onRemoteVideoSize = { w, h, _ -> remoteAspect = w.toFloat() / h; applyAspects(); render() }
@@ -479,23 +483,42 @@ class CallActivity : Activity() {
             }
             State.ENDED -> Unit
             else -> {
-                // Round glass buttons: grey when off, white when on, yellow while sharing, red to hang up.
-                val bar = hbox().apply { gravity = Gravity.CENTER }
-                fun add(v: View) = bar.addView(v, LinearLayout.LayoutParams(dp(54), dp(54)).apply { setMargins(dp(5), 0, dp(5), 0) })
-                fun toggle(on: Boolean) = if (on) Color.WHITE else CTRL
-                fun tint(on: Boolean) = if (on) C.onAccent else Color.WHITE
-                add(roundButton(if (calls.speaker) R.drawable.ic_volume_up else R.drawable.ic_volume_down,
-                    toggle(calls.speaker), tint(calls.speaker), size = 54) { calls.toggleSpeaker() })
-                if (c.video && !calls.sharing) add(roundButton(R.drawable.ic_flip_camera, CTRL, size = 54) { flipCamera() })
-                if (c.video && c.state == State.ACTIVE) {
-                    add(roundButton(R.drawable.ic_screen_share, if (calls.sharing) C.accent else CTRL,
-                        if (calls.sharing) C.onAccent else Color.WHITE, size = 54) { toggleShare() })
+                // One liquid-glass pill like Apple's: icon + label segments; "on" segments get a brighter
+                // glass lens. Hanging up stays a separate red button.
+                val row = hbox().apply { gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
+                val pill = GlassView(this).apply { clear = true; radius = dp(36).toFloat(); elevation = dp(8).toFloat() }
+                val segs = hbox().apply { setPadding(dp(5), dp(5), dp(5), dp(5)) }
+                fun seg(res: Int, text: String, on: Boolean, onClick: () -> Unit) {
+                    val v = vbox().apply {
+                        gravity = Gravity.CENTER
+                        if (on) background = glass(dp(31).toFloat(), true)
+                        addView(ImageView(this@CallActivity).apply {
+                            setImageResource(res)
+                            imageTintList = android.content.res.ColorStateList.valueOf(if (on) C.accentHi else Color.WHITE)
+                        }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                        addView(label(text, 11f, Color.WHITE).apply { setPadding(0, dp(4), 0, 0) })
+                        setOnClickListener { onClick(); bumpAutoHide() }
+                        pressScale(0.9f)
+                    }
+                    segs.addView(v, LinearLayout.LayoutParams(dp(66), dp(62)))
                 }
-                add(roundButton(if (calls.muted) R.drawable.ic_mic_off else R.drawable.ic_mic,
-                    toggle(calls.muted), tint(calls.muted), size = 54) { calls.toggleMute() })
-                add(roundButton(R.drawable.ic_close, C.danger, size = 54) { calls.hangup() })
-                controls.addView(bar, LinearLayout.LayoutParams(WRAP, WRAP))
+                seg(if (calls.speaker) R.drawable.ic_volume_up else R.drawable.ic_volume_down, "Speaker", calls.speaker) { calls.toggleSpeaker() }
+                if (c.video && !calls.sharing) seg(R.drawable.ic_flip_camera, "Flip", false) { flipCamera() }
+                if (c.video && c.state == State.ACTIVE) seg(R.drawable.ic_screen_share, if (calls.sharing) "Stop" else "Share", calls.sharing) { toggleShare() }
+                seg(if (calls.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (calls.muted) "Unmute" else "Mute", calls.muted) { calls.toggleMute() }
+                pill.addView(segs)
+                row.addView(pill, LinearLayout.LayoutParams(WRAP, WRAP))
+                row.addView(roundButton(R.drawable.ic_close, C.danger, size = 62) { calls.hangup() },
+                    LinearLayout.LayoutParams(dp(62), dp(62)).apply { leftMargin = dp(10) })
+                controls.addView(row, LinearLayout.LayoutParams(WRAP, WRAP))
+                if (firstBar) { firstBar = false; stagger(listOf(pill, row.getChildAt(1)), each = 90, y = 40f, scale = 0.9f) }
             }
+        }
+        if (c.state == State.INCOMING && controls.childCount > 0) {
+            val r = controls.getChildAt(0) as ViewGroup
+            r.staggerChildren(each = 110, y = 50f)
+            val accept = (r.getChildAt(r.childCount - 1) as ViewGroup).getChildAt(0)
+            accept.postDelayed({ accept.breathe(1.08f, 1400) }, 700) // the answer button pulses (yoyo)
         }
     }
 

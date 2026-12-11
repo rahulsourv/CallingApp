@@ -58,6 +58,11 @@ class HomeActivity : Activity() {
     private lateinit var empty: TextView
     private lateinit var callsEmpty: TextView
     private lateinit var nav: LinearLayout
+    private lateinit var lens: LiquidLens
+    private var lensTab: Tab? = null
+    private lateinit var chatList: ListView
+    private lateinit var topBar: View
+    private lateinit var glassNav: View
     private lateinit var fab: View
     private lateinit var groupBtn: View
     private val listener = Repo.Listener { _, _ -> refresh() }
@@ -81,6 +86,7 @@ class HomeActivity : Activity() {
         meAvatar = FrameLayout(this).apply { setOnClickListener { select(Tab.PROFILE) }; elevation = dp(3).toFloat() }
         top.addView(meAvatar, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(10) })
         col.addView(top)
+        topBar = top
         col.addView(callBanner.view, lp(MATCH, WRAP))
 
         val content = FrameLayout(this)
@@ -98,15 +104,36 @@ class HomeActivity : Activity() {
         root.addView(fab, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { rightMargin = dp(18); bottomMargin = dp(104) })
 
         // floating glass bar: blurs whatever list scrolls underneath it
-        nav = hbox().apply { setPadding(dp(6), dp(6), dp(6), dp(6)) }
-        val glassNav = GlassView(this).apply { source = col; radius = dp(34).toFloat(); addView(nav) }
+        // Liquid-glass pill: a brighter glass lens glides under the selected tab.
+        nav = hbox()
+        val navFrame = FrameLayout(this).apply { setPadding(dp(6), dp(6), dp(6), dp(6)) }
+        lens = LiquidLens(this)
+        navFrame.addView(lens, FrameLayout.LayoutParams(dp(NAV_W), dp(NAV_H)))
+        navFrame.addView(nav, FrameLayout.LayoutParams(WRAP, dp(NAV_H)))
+        glassNav = GlassView(this).apply { source = col; radius = dp(34).toFloat(); addView(navFrame) }
         root.addView(glassNav, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(16) })
 
         applyInsets(root)
         setContentView(root)
         select(Tab.CHATS)
         askPermissions()
+        intro()
     }
+
+    /** Opening timeline: top bar, search and chips rise in one after another, the list
+     *  rows follow (layout animation), then the bar slides up and the + pops. */
+    private fun intro() {
+        root().post {
+            stagger((0 until (topBar as ViewGroup).childCount).map { (topBar as ViewGroup).getChildAt(it) }, each = 70, y = -14f)
+            val chats = chatsView as ViewGroup
+            stagger((0 until chats.childCount - 1).map { chats.getChildAt(it) }, each = 80, y = 20f, delay = 120)
+            chipRow.staggerChildren(each = 60, y = 14f, delay = 220)
+            glassNav.from(y = 60f, alpha = 0f, duration = 900, delay = 260, ease = Ease.expoOut)
+            fab.popIn(delay = 520)
+        }
+    }
+
+    private fun root(): View = window.decorView
 
     // ---------------------------------------------------------------- chats tab
 
@@ -135,7 +162,9 @@ class HomeActivity : Activity() {
         val list = ListView(this).apply {
             divider = null; selector = ripple(null)
             clipToPadding = false; setPadding(dp(6), 0, dp(6), dp(120))
+            staggerLayout(dy = 34f)
         }
+        chatList = list
         chatAdapter = object : BaseAdapter() {
             override fun getCount() = convs.size
             override fun getItem(p: Int) = convs[p]
@@ -311,6 +340,7 @@ class HomeActivity : Activity() {
     // ---------------------------------------------------------------- shell
 
     private fun select(t: Tab) {
+        val changed = ::chatsView.isInitialized && tab != t && lensTab != null
         tab = t
         title.text = if (t == Tab.CHATS) "Callingapp" else t.title
         title.setTextColor(if (t == Tab.CHATS) C.accentHi else C.text)
@@ -321,6 +351,12 @@ class HomeActivity : Activity() {
         profileView.visibility = if (t == Tab.PROFILE) View.VISIBLE else View.GONE
         if (t == Tab.PROFILE) renderProfile()
         renderNav()
+        if (changed) {
+            val v = when (t) { Tab.CHATS -> chatsView; Tab.CALLS -> callsView; Tab.PROFILE -> profileView }
+            v.from(y = 26f, alpha = 0f, duration = 560, ease = Ease.power3Out)
+            title.from(x = -10f, alpha = 0f, duration = 480, ease = Ease.power3Out)
+            if (t == Tab.CHATS) fab.popIn(delay = 120)
+        }
     }
 
     private fun renderNav() {
@@ -329,21 +365,21 @@ class HomeActivity : Activity() {
         for (t in Tab.entries) {
             val on = t == tab
             val item = FrameLayout(this).apply {
-                background = ripple(null)
-                setOnClickListener { select(t) }
+                setOnClickListener { if (tab != t) select(t) }
+                pressScale(0.9f)
             }
-            val inner = vbox().apply { gravity = Gravity.CENTER; setPadding(dp(14), dp(5), dp(14), dp(5)) }
-            val pill = FrameLayout(this).apply { if (on) background = rounded(C.accentSoft, dp(16).toFloat()) }
-            pill.addView(icon(t.icon, if (on) C.accentHi else C.icon, 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
-            inner.addView(pill, LinearLayout.LayoutParams(dp(58), dp(32)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-            inner.addView(label(t.title, 12f, if (on) C.text else C.sub, bold = on), LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(3) })
-            item.addView(inner)
+            val inner = vbox().apply { gravity = Gravity.CENTER }
+            inner.addView(icon(t.icon, if (on) C.accentHi else C.icon, 22), LinearLayout.LayoutParams(dp(22), dp(22)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            inner.addView(label(t.title, 11.5f, if (on) C.text else C.sub, bold = on), LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4) })
+            item.addView(inner, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
             if (t == Tab.CHATS && unread > 0) {
                 item.addView(badge(unread).apply { textSize = 10f; minWidth = dp(18); minHeight = dp(18) },
-                    FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { topMargin = dp(1); rightMargin = dp(12) })
+                    FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { topMargin = dp(2); rightMargin = dp(14) })
             }
-            nav.addView(item)
+            nav.addView(item, LinearLayout.LayoutParams(dp(NAV_W), dp(NAV_H)))
         }
+        lens.moveTo(Tab.entries.indexOf(tab) * dp(NAV_W).toFloat(), animate = lensTab != null && lensTab != tab)
+        lensTab = tab
     }
 
     private fun askPermissions() {
@@ -382,5 +418,10 @@ class HomeActivity : Activity() {
             Repo.Conn.CONNECTING -> "connecting…"
             Repo.Conn.OFFLINE -> "waiting for network…"
         })
+    }
+
+    companion object {
+        private const val NAV_W = 88
+        private const val NAV_H = 58
     }
 }

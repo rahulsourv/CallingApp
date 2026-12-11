@@ -48,6 +48,10 @@ class GlassView(ctx: Context, private val dark: Boolean = C.isDark) : FrameLayou
     private val here = IntArray(2)
     private val there = IntArray(2)
 
+    /** Draw without a live blur (e.g. over video, which a blur can't capture). */
+    var clear = false
+        set(v) { field = v; backdrop = 0; tint.color = if (dark) 0x40101010 else 0x59FFFFFF; invalidate() }
+
     private val recorder = ViewTreeObserver.OnPreDrawListener { record(); true }
     // Lists move their children without invalidating us: redraw on scroll so the blur follows.
     private val scrolled = ViewTreeObserver.OnScrollChangedListener { invalidate() }
@@ -89,8 +93,12 @@ class GlassView(ctx: Context, private val dark: Boolean = C.isDark) : FrameLayou
         clip.reset(); clip.addRoundRect(box, radius, radius, Path.Direction.CW)
         val hi = if (dark) 0x1FFFFFFF else 0x8CFFFFFF.toInt()
         shine.shader = LinearGradient(0f, 0f, 0f, h * 0.55f, hi, 0x00FFFFFF, Shader.TileMode.CLAMP)
-        rim.shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
-            if (dark) 0x4DFFFFFF else 0xFFFFFFFF.toInt(), if (dark) 0x0FFFFFFF else 0x66FFFFFF, Shader.TileMode.CLAMP)
+        // Specular rim: light catches the top-left and bottom-right corners, the sides stay faint.
+        rim.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
+            if (dark) intArrayOf(0x99FFFFFF.toInt(), 0x1AFFFFFF, 0x1AFFFFFF, 0x73FFFFFF)
+            else intArrayOf(0xFFFFFFFF.toInt(), 0x80FFFFFF.toInt(), 0x80FFFFFF.toInt(), 0xFFFFFFFF.toInt()),
+            floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP)
+        if (radius > 0 && dark && !clear) tint.color = if (blurOn) 0x6B121212 else 0xE6121212.toInt() // floating pill: more see-through
     }
 
     /** Copy what's behind us (as a display list, not pixels) into the blurred node. */
@@ -123,5 +131,52 @@ class GlassView(ctx: Context, private val dark: Boolean = C.isDark) : FrameLayou
         val i = rim.strokeWidth / 2
         canvas.drawRoundRect(box.left + i, box.top + i, box.right - i, box.bottom - i, radius - i, radius - i, rim)
         canvas.drawRoundRect(box, radius, radius, edge)
+    }
+}
+
+/**
+ * The selected-tab "lens" inside a glass pill: a brighter glass bubble that glides to the chosen
+ * item with an expo ease and stretches while it travels, like a drop of liquid.
+ */
+class LiquidLens(ctx: Context) : View(ctx) {
+    private val d = ctx.resources.displayMetrics.density
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * d }
+    private val box = RectF()
+    private var anim: android.animation.ValueAnimator? = null
+
+    init { isClickable = false }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        box.set(0f, 0f, w.toFloat(), h.toFloat())
+        fill.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0x38FFFFFF, 0x14FFFFFF, Shader.TileMode.CLAMP)
+        rim.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
+            intArrayOf(0x8CFFFFFF.toInt(), 0x1AFFFFFF, 0x1AFFFFFF, 0x66FFFFFF), floatArrayOf(0f, 0.35f, 0.65f, 1f), Shader.TileMode.CLAMP)
+    }
+
+    override fun onDraw(c: Canvas) {
+        val r = height / 2f
+        c.drawRoundRect(box, r, r, fill)
+        val i = rim.strokeWidth / 2
+        c.drawRoundRect(box.left + i, box.top + i, box.right - i, box.bottom - i, r - i, r - i, rim)
+    }
+
+    /** Glide to x (in the parent). */
+    fun moveTo(x: Float, animate: Boolean) {
+        anim?.cancel()
+        if (!animate || width == 0) { translationX = x; scaleX = 1f; scaleY = 1f; return }
+        val from = translationX
+        if (from == x) return
+        anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 620
+            addUpdateListener {
+                val t = it.animatedFraction
+                translationX = from + (x - from) * Ease.expoOut.getInterpolation(t)
+                val stretch = kotlin.math.sin(Math.PI * minOf(1f, t * 1.6f)).toFloat() // peaks early, settles
+                scaleX = 1f + 0.22f * stretch
+                scaleY = 1f - 0.10f * stretch
+            }
+            start()
+        }
     }
 }
