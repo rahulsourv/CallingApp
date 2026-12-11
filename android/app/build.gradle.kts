@@ -36,4 +36,6 @@ if (file("google-services.json").exists()) {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-auth")
+    // firebase-auth calls ContextCompat APIs newer than the androidx.core it pulls in by itself.
+    implementation("androidx.core:core:1.17.0")
 }

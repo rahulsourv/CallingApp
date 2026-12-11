@@ -19,6 +19,8 @@ import android.widget.TextView
 import com.callingapp.App
 import com.callingapp.R
 import com.callingapp.data.Api
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
@@ -45,7 +47,11 @@ class LoginActivity : Activity() {
     private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
     private var busy = false
 
-    private val firebaseReady by lazy { FirebaseApp.getApps(this).isNotEmpty() }
+    // Firebase phone auth needs a Firebase config in the build and Google Play services on the phone.
+    private val firebaseReady by lazy {
+        FirebaseApp.getApps(this).isNotEmpty() &&
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) == ConnectionResult.SUCCESS
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,7 +124,7 @@ class LoginActivity : Activity() {
                     useFirebase = cfg.firebase && firebaseReady
                     when {
                         useFirebase -> ui.post { sendFirebaseCode(st) }
-                        cfg.devOtp -> { app.repo.api.otpStart(phone); ui.post { busy = false; showCode() } }
+                        cfg.devOtp -> { useFirebase = false; app.repo.api.otpStart(phone); ui.post { busy = false; showCode() } }
                         else -> fail(st, if (cfg.firebase) "This app build has no Firebase config yet" else "Phone sign-in isn't set up on the server")
                     }
                 } catch (e: Api.ApiError) { fail(st, e.message) }
