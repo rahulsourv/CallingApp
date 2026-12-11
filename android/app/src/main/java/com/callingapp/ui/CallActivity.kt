@@ -79,7 +79,7 @@ class CallActivity : Activity() {
         val c = calls.call ?: return
         builtFor = c.id
         val name = app.repo.name(c.peer)
-        root = FrameLayout(this).apply { setBackgroundColor(C.bg) }
+        root = FrameLayout(this).apply { setBackgroundColor(CALL_BG) }
         remoteFrame = null; localTile = null; sharingOverlay = null
 
         if (c.video) buildVideoSurfaces() else calls.attachSurfaces(null, null)
@@ -133,7 +133,7 @@ class CallActivity : Activity() {
         root.addView(controls, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
         root.setOnClickListener { onVideoTap() }
-        applyInsets(root)
+        applyInsets(root, light = false)
         setContentView(root)
         builtState = null
         render()
@@ -233,7 +233,7 @@ class CallActivity : Activity() {
     // ------------------------------------------------------------------ controls
 
     private fun roundButton(res: Int, bg: Int, tint: Int = Color.WHITE, size: Int = 56, onClick: () -> Unit) = FrameLayout(this).apply {
-        background = ripple(ringCircle(bg, 0x26FFFFFF, dp(1)))
+        if (bg == CTRL) glassBg(size / 2, dark = true, elevationDp = 6) else glassBg(size / 2, tint = bg, elevationDp = 6)
         addView(ImageView(this@CallActivity).apply {
             setImageResource(res)
             imageTintList = android.content.res.ColorStateList.valueOf(tint)
@@ -305,7 +305,7 @@ class CallActivity : Activity() {
         showStats = !showStats
         statsView.visibility = if (showStats && controlsVisible) View.VISIBLE else View.GONE
         statsBtn?.let { b ->
-            b.background = ripple(ringCircle(if (showStats) Color.WHITE else CTRL, 0x26FFFFFF, dp(1)))
+            if (showStats) b.glassBg(22, tint = Color.WHITE, elevationDp = 6) else b.glassBg(22, dark = true, elevationDp = 6)
             (b.getChildAt(0) as ImageView).imageTintList = android.content.res.ColorStateList.valueOf(if (showStats) 0xFF15181C.toInt() else Color.WHITE)
         }
         renderStatus()
@@ -353,7 +353,7 @@ class CallActivity : Activity() {
             controlsVisible -> View.VISIBLE
             else -> View.INVISIBLE
         }
-        root.setBackgroundColor(if (haveRemoteVideo) Color.BLACK else C.bg)
+        root.setBackgroundColor(if (haveRemoteVideo) Color.BLACK else CALL_BG)
         localTile?.visibility = if (c.state == State.ACTIVE || c.state == State.CONNECTING) View.VISIBLE else View.INVISIBLE
         sharingOverlay?.visibility = if (calls.sharing) View.VISIBLE else View.GONE
         shareBanner.visibility = if (haveRemoteVideo && calls.remoteIsScreen) View.VISIBLE else View.GONE
@@ -431,5 +431,6 @@ class CallActivity : Activity() {
     companion object {
         private const val REQ_SHARE = 42
         private const val CTRL = 0x73343A42 // translucent graphite for control buttons over video
+        private const val CALL_BG = 0xFF0E1114.toInt() // call screen stays dark in the light theme
     }
 }

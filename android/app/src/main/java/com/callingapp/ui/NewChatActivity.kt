@@ -35,7 +35,7 @@ class NewChatActivity : Activity() {
         groupMode = intent.getBooleanExtra("group", false)
         val col = vbox().apply { setBackgroundColor(C.bg) }
         val (bar, _, sub) = headerBar(if (groupMode) "New group" else "New chat", if (groupMode) "Select members" else "Search people", back = true)
-        if (groupMode) bar.addView(iconButton(com.callingapp.R.drawable.ic_check, C.accent) { nextGroup() })
+        if (groupMode) bar.addAction(roundButton(com.callingapp.R.drawable.ic_check, fill = C.accent, tint = android.graphics.Color.WHITE) { nextGroup() })
         col.addView(bar)
 
         val search = field("Search name or phone number")
@@ -73,7 +73,7 @@ class NewChatActivity : Activity() {
                         val on = picked.containsKey(u.id)
                         background = if (on) circle(C.accent) else android.graphics.drawable.GradientDrawable().apply {
                             shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(dp(2), C.sub) }
-                        if (on) addView(icon(com.callingapp.R.drawable.ic_check, android.graphics.Color.BLACK, 16), android.widget.FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+                        if (on) addView(icon(com.callingapp.R.drawable.ic_check, android.graphics.Color.WHITE, 16), android.widget.FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
                     }, lp(dp(24), dp(24)))
                 }
             }

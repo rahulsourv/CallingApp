@@ -30,10 +30,10 @@ import com.callingapp.data.Msg
 import com.callingapp.data.MsgStatus
 import com.callingapp.data.Repo
 
-/** Main screen: Chats, Calls and Profile tabs under a floating bottom bar. */
+/** Main screen: Chats, Calls and Settings tabs under a floating liquid-glass bottom bar. */
 class HomeActivity : Activity() {
 
-    private enum class Tab(val title: String, val icon: Int) { CHATS("Chats", R.drawable.ic_chat), CALLS("Calls", R.drawable.ic_call), PROFILE("Profile", R.drawable.ic_person) }
+    private enum class Tab(val title: String, val icon: Int) { CHATS("Chats", R.drawable.ic_chat), CALLS("Calls", R.drawable.ic_call), PROFILE("Settings", R.drawable.ic_settings) }
     private enum class Filter(val title: String) { ALL("All"), UNREAD("Unread"), GROUPS("Groups") }
 
     private val callBanner by lazy { CallBanner(this) }
@@ -58,6 +58,8 @@ class HomeActivity : Activity() {
     private lateinit var empty: TextView
     private lateinit var callsEmpty: TextView
     private lateinit var nav: LinearLayout
+    private lateinit var fab: View
+    private lateinit var groupBtn: View
     private val listener = Repo.Listener { _, _ -> refresh() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,20 +69,17 @@ class HomeActivity : Activity() {
         val root = FrameLayout(this).apply { setBackgroundColor(C.bg) }
         val col = vbox()
 
-        // top bar: my avatar · title · actions
-        val top = FrameLayout(this).apply { setPadding(dp(16), dp(10), dp(16), dp(8)) }
-        meAvatar = FrameLayout(this).apply { setOnClickListener { select(Tab.PROFILE) } }
-        top.addView(meAvatar, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.START or Gravity.CENTER_VERTICAL))
-        val titles = vbox().apply { gravity = Gravity.CENTER }
-        title = label("Chats", 19f, bold = true)
-        status = label("", 12f, C.sub).apply { visibility = View.GONE }
-        titles.addView(title, LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        titles.addView(status, LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        top.addView(titles, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
-        val actions = hbox()
-        actions.addView(roundButton(R.drawable.ic_group, iconDp = 20) { startActivity(Intent(this, NewChatActivity::class.java).putExtra("group", true)) })
-        actions.addAction(roundButton(R.drawable.ic_add, fill = C.accent, tint = Color.WHITE, iconDp = 22) { startActivity(Intent(this, NewChatActivity::class.java)) })
-        top.addView(actions, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.END or Gravity.CENTER_VERTICAL))
+        // top bar: app name (green) on the left, round glass actions on the right
+        val top = hbox().apply { setPadding(dp(20), dp(12), dp(16), dp(10)) }
+        val titles = vbox()
+        title = label("Callingapp", 24f, C.accentHi, bold = true)
+        status = label("", 12.5f, C.sub).apply { visibility = View.GONE }
+        titles.addView(title); titles.addView(status)
+        top.addView(titles, lp(0, WRAP, 1f))
+        groupBtn = roundButton(R.drawable.ic_group, iconDp = 20) { startActivity(Intent(this, NewChatActivity::class.java).putExtra("group", true)) }
+        top.addView(groupBtn)
+        meAvatar = FrameLayout(this).apply { setOnClickListener { select(Tab.PROFILE) }; elevation = dp(3).toFloat() }
+        top.addView(meAvatar, LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(10) })
         col.addView(top)
         col.addView(callBanner.view, lp(MATCH, WRAP))
 
@@ -90,14 +89,18 @@ class HomeActivity : Activity() {
         col.addView(content, lp(MATCH, 0, 1f))
         root.addView(col)
 
-        nav = hbox().apply {
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xF21A1D22.toInt()); cornerRadius = dp(32).toFloat(); setStroke(dp(1), C.stroke)
-            }
-            elevation = dp(10).toFloat()
+        // new-chat button: green glass square, bottom right above the bar
+        fab = FrameLayout(this).apply {
+            glassBg(20, tint = C.accent, elevationDp = 8)
+            addView(icon(R.drawable.ic_add, Color.WHITE, 28), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+            setOnClickListener { startActivity(Intent(this@HomeActivity, NewChatActivity::class.java)) }
         }
-        root.addView(nav, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(14) })
+        root.addView(fab, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { rightMargin = dp(18); bottomMargin = dp(104) })
+
+        // floating glass bar: blurs whatever list scrolls underneath it
+        nav = hbox().apply { setPadding(dp(6), dp(6), dp(6), dp(6)) }
+        val glassNav = GlassView(this).apply { source = col; radius = dp(34).toFloat(); addView(nav) }
+        root.addView(glassNav, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(16) })
 
         applyInsets(root)
         setContentView(root)
@@ -113,9 +116,9 @@ class HomeActivity : Activity() {
             background = rounded(C.surface, dp(22).toFloat())
             setPadding(dp(14), 0, dp(10), 0)
         }
-        search.addView(icon(R.drawable.ic_search, C.sub, 20))
+        search.addView(icon(R.drawable.ic_search, C.icon, 20))
         val field = EditText(this).apply {
-            hint = "Search"; setHintTextColor(C.sub); setTextColor(C.text); textSize = 16f
+            hint = "Search name or number"; setHintTextColor(C.sub); setTextColor(C.text); textSize = 16f
             background = null; isSingleLine = true; setPadding(dp(10), dp(11), dp(4), dp(11))
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(e: Editable?) { query = e.toString().trim(); applyFilter() }
@@ -124,14 +127,14 @@ class HomeActivity : Activity() {
             })
         }
         search.addView(field, lp(0, WRAP, 1f))
-        v.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(16), dp(4), dp(16), dp(10)) })
+        v.addView(search, LinearLayout.LayoutParams(MATCH, WRAP).apply { setMargins(dp(16), dp(2), dp(16), dp(12)) })
 
-        chipRow = hbox().apply { setPadding(dp(16), 0, dp(16), dp(8)) }
+        chipRow = hbox().apply { setPadding(dp(16), dp(2), dp(16), dp(10)); clipToPadding = false }
         v.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chipRow) })
 
         val list = ListView(this).apply {
             divider = null; selector = ripple(null)
-            clipToPadding = false; setPadding(dp(8), 0, dp(8), dp(100))
+            clipToPadding = false; setPadding(dp(6), 0, dp(6), dp(120))
         }
         chatAdapter = object : BaseAdapter() {
             override fun getCount() = convs.size
@@ -176,11 +179,11 @@ class HomeActivity : Activity() {
     private fun chatRow(c: Conv): View {
         val name = repo.title(c)
         val row = hbox().apply { setPadding(dp(10), dp(10), dp(10), dp(10)) }
-        row.addView(avatar(name, if (c.isGroup) c.id else c.peer(repo.me), 54))
+        row.addView(avatar(name, if (c.isGroup) c.id else c.peer(repo.me), 52))
         val mid = vbox().apply { setPadding(dp(14), 0, 0, 0) }
         val top = hbox()
-        top.addView(label(name, 16.5f, bold = true, lines = 1), lp(0, WRAP, 1f))
-        if (c.lastTs > 0) top.addView(label(Fmt.listTime(c.lastTs), 12f, if (c.unread > 0) C.accentHi else C.sub))
+        top.addView(label(name, 17f, bold = true, lines = 1), lp(0, WRAP, 1f))
+        if (c.lastTs > 0) top.addView(label(Fmt.listTime(c.lastTs), 12f, if (c.unread > 0) C.accent else C.sub, bold = c.unread > 0))
         mid.addView(top)
 
         val bottom = hbox().apply { gravity = Gravity.TOP }
@@ -200,7 +203,7 @@ class HomeActivity : Activity() {
                 preview.append(Fmt.callText(c.lastText, c.lastFrom == repo.me))
             } else preview.append(c.lastText.replace('\n', ' '))
         }
-        bottom.addView(label(preview, 14.5f, C.sub, lines = 2), lp(0, WRAP, 1f))
+        bottom.addView(label(preview, 14.5f, C.sub, lines = 1), lp(0, WRAP, 1f))
         if (c.unread > 0) bottom.addView(badge(c.unread), LinearLayout.LayoutParams(WRAP, WRAP).apply { leftMargin = dp(10); topMargin = dp(2) })
         mid.addView(bottom, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(3) })
         row.addView(mid, lp(0, WRAP, 1f))
@@ -213,7 +216,7 @@ class HomeActivity : Activity() {
         val frame = FrameLayout(this)
         val list = ListView(this).apply {
             divider = null; selector = ripple(null)
-            clipToPadding = false; setPadding(dp(8), dp(4), dp(8), dp(100))
+            clipToPadding = false; setPadding(dp(6), dp(4), dp(6), dp(120))
         }
         callAdapter = object : BaseAdapter() {
             override fun getCount() = calls.size
@@ -256,42 +259,63 @@ class HomeActivity : Activity() {
 
     private fun renderProfile() {
         profileView.removeAllViews()
-        val col = vbox().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(16), dp(24), dp(16), dp(110)) }
+        val col = vbox().apply { setPadding(0, dp(4), 0, dp(120)) }
         val name = app.prefs.displayName
-        col.addView(avatar(name, repo.me, 104), LinearLayout.LayoutParams(dp(104), dp(104)))
-        col.addView(label(name, 22f, bold = true), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(14) })
-        col.addView(label(app.prefs.username, 15f, C.sub), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(4) })
 
-        val card = vbox().apply { background = rounded(C.surface, dp(20).toFloat()) }
+        // me: avatar, name, number; tap to edit
+        val me = hbox().apply {
+            setPadding(dp(20), dp(12), dp(16), dp(16))
+            background = ripple(null)
+            setOnClickListener { startActivity(Intent(this@HomeActivity, LoginActivity::class.java).putExtra("editName", true)) }
+        }
+        me.addView(avatar(name, repo.me, 64))
+        val who = vbox().apply { setPadding(dp(16), 0, dp(8), 0) }
+        who.addView(label(name, 20f, bold = true, lines = 1))
+        who.addView(label(app.prefs.username, 14.5f, C.sub, lines = 1), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(2) })
+        me.addView(who, lp(0, WRAP, 1f))
+        me.addView(roundButton(R.drawable.ic_edit, sizeDp = 42, tint = C.accentHi, iconDp = 18) {
+            startActivity(Intent(this, LoginActivity::class.java).putExtra("editName", true))
+        })
+        col.addView(me)
+        col.addView(View(this).apply { setBackgroundColor(C.divider) }, LinearLayout.LayoutParams(MATCH, 1).apply { bottomMargin = dp(6) })
+
         fun item(res: Int, text: String, sub: String?, tint: Int = C.text, onClick: (() -> Unit)?) {
             val r = hbox().apply {
-                setPadding(dp(16), dp(14), dp(16), dp(14))
+                setPadding(dp(24), dp(15), dp(20), dp(15))
                 if (onClick != null) { background = ripple(null); setOnClickListener { onClick() } }
             }
-            val ic = FrameLayout(this).apply { background = circle(C.surface2) }
-            ic.addView(icon(res, tint, 20), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
-            r.addView(ic, LinearLayout.LayoutParams(dp(40), dp(40)))
-            val t = vbox().apply { setPadding(dp(14), 0, 0, 0) }
-            t.addView(label(text, 16f, tint))
-            if (sub != null) t.addView(label(sub, 13f, C.sub, lines = 1))
+            r.addView(icon(res, if (tint == C.text) C.icon else tint, 22))
+            val t = vbox().apply { setPadding(dp(22), 0, 0, 0) }
+            t.addView(label(text, 16.5f, tint))
+            if (sub != null) t.addView(label(sub, 13.5f, C.sub, lines = 1), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(1) })
             r.addView(t, lp(0, WRAP, 1f))
-            card.addView(r)
+            col.addView(r)
         }
-        item(R.drawable.ic_edit, "Edit name", null) { startActivity(Intent(this, LoginActivity::class.java).putExtra("editName", true)) }
-        item(R.drawable.ic_stats, "Quality lab", "Test camera, codec and network") { startActivity(Intent(this, LabActivity::class.java)) }
+        item(R.drawable.ic_person, "Profile", "Name, phone number") { startActivity(Intent(this, LoginActivity::class.java).putExtra("editName", true)) }
+        item(R.drawable.ic_stats, "Quality lab", "Camera, codec and network test") { startActivity(Intent(this, LabActivity::class.java)) }
         item(R.drawable.ic_more, "Server", app.prefs.server, onClick = null)
+        item(R.drawable.ic_group, "Invite a friend", "Share the app") {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "Let's talk on Callingapp: https://github.com/rahulsourv/CallingApp/releases"), "Invite a friend"))
+        }
         item(R.drawable.ic_logout, "Log out", null, C.danger) {
             repo.logout(); startActivity(Intent(this, LoginActivity::class.java)); finish()
         }
-        col.addView(card, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(28) })
+        col.addView(label("Callingapp ${versionName()}", 12.5f, C.sub).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(24) })
         profileView.addView(ScrollView(this).apply { addView(col) })
     }
+
+    private fun versionName() = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
 
     // ---------------------------------------------------------------- shell
 
     private fun select(t: Tab) {
         tab = t
-        title.text = t.title
+        title.text = if (t == Tab.CHATS) "Callingapp" else t.title
+        title.setTextColor(if (t == Tab.CHATS) C.accentHi else C.text)
+        fab.visibility = if (t == Tab.CHATS) View.VISIBLE else View.GONE
+        groupBtn.visibility = if (t == Tab.CHATS) View.VISIBLE else View.GONE
         chatsView.visibility = if (t == Tab.CHATS) View.VISIBLE else View.GONE
         callsView.visibility = if (t == Tab.CALLS) View.VISIBLE else View.GONE
         profileView.visibility = if (t == Tab.PROFILE) View.VISIBLE else View.GONE
@@ -305,16 +329,18 @@ class HomeActivity : Activity() {
         for (t in Tab.entries) {
             val on = t == tab
             val item = FrameLayout(this).apply {
-                background = ripple(if (on) rounded(C.surface2, dp(26).toFloat()) else null)
+                background = ripple(null)
                 setOnClickListener { select(t) }
             }
-            val inner = vbox().apply { gravity = Gravity.CENTER; setPadding(dp(20), dp(7), dp(20), dp(6)) }
-            inner.addView(icon(t.icon, if (on) C.text else C.sub, 22), LinearLayout.LayoutParams(dp(22), dp(22)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-            inner.addView(label(t.title, 11f, if (on) C.text else C.sub), LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(2) })
+            val inner = vbox().apply { gravity = Gravity.CENTER; setPadding(dp(14), dp(5), dp(14), dp(5)) }
+            val pill = FrameLayout(this).apply { if (on) background = rounded(C.accentSoft, dp(16).toFloat()) }
+            pill.addView(icon(t.icon, if (on) C.accentHi else C.icon, 22), FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            inner.addView(pill, LinearLayout.LayoutParams(dp(58), dp(32)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            inner.addView(label(t.title, 12f, if (on) C.text else C.sub, bold = on), LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(3) })
             item.addView(inner)
             if (t == Tab.CHATS && unread > 0) {
                 item.addView(badge(unread).apply { textSize = 10f; minWidth = dp(18); minHeight = dp(18) },
-                    FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { topMargin = dp(2); rightMargin = dp(10) })
+                    FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { topMargin = dp(1); rightMargin = dp(12) })
             }
             nav.addView(item)
         }
@@ -345,7 +371,7 @@ class HomeActivity : Activity() {
         allConvs = app.db.convs(repo.me)
         calls = app.db.calls()
         meAvatar.removeAllViews()
-        meAvatar.addView(avatar(app.prefs.displayName, repo.me, 42))
+        meAvatar.addView(avatar(app.prefs.displayName, repo.me, 44))
         renderChips()
         applyFilter()
         callAdapter.notifyDataSetChanged()

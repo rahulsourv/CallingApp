@@ -28,28 +28,79 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Colours: "Midnight": near-black base, graphite surfaces, steel-blue accent. */
+/** Colours: light, airy, fresh green accent. Glass surfaces sit on top (see glass()). */
 object C {
-    const val bg = 0xFF060709.toInt()          // screen background
-    const val surface = 0xFF15181C.toInt()     // cards, search, input, incoming bubbles
-    const val surface2 = 0xFF22262C.toInt()    // round buttons, chips
-    const val stroke = 0x1FFFFFFF               // hairline around round buttons
+    const val bg = 0xFFFFFFFF.toInt()          // screen background
+    const val chatBg = 0xFFF3F5F4.toInt()      // behind chat bubbles
+    const val surface = 0xFFF0F2F5.toInt()     // search pill, input, cards
+    const val surface2 = 0xFFE7EAEE.toInt()    // pressed / secondary fills
+    const val stroke = 0x1A000000               // hairline borders
     const val panel = surface
     const val header = bg
-    const val accent = 0xFF1F6E99.toInt()      // outgoing bubbles, primary buttons
-    const val accentHi = 0xFF4FA3D6.toInt()    // accent text/icons on dark
-    const val text = 0xFFF1F3F6.toInt()
-    const val sub = 0xFF8B929C.toInt()
-    const val bubbleOut = accent
-    const val bubbleIn = 0xFF1C1F24.toInt()
-    const val tickBlue = 0xFF9FD8FF.toInt()
-    const val divider = 0xFF1A1D21.toInt()
-    const val danger = 0xFFD62F45.toInt()
-    const val ok = 0xFF3DBE7A.toInt()
-    const val chip = surface2
-    private val avatarColors = intArrayOf(0xFF3E7CB1.toInt(), 0xFF8E5BC4.toInt(), 0xFF3C9D8F.toInt(), 0xFFC97B4A.toInt(),
-        0xFF5068C9.toInt(), 0xFFB5874A.toInt(), 0xFF4C9A5B.toInt(), 0xFF9A5E8C.toInt(), 0xFFC25A62.toInt(), 0xFF2F8FA8.toInt())
+    const val accent = 0xFF1DAA61.toInt()      // primary green: FAB, send, badges
+    const val accentHi = 0xFF15884C.toInt()    // green text and icons on white
+    const val accentSoft = 0xFFD8F5E3.toInt()  // selected chip / nav pill
+    const val text = 0xFF111B21.toInt()
+    const val sub = 0xFF667781.toInt()
+    const val icon = 0xFF54656F.toInt()
+    const val bubbleOut = 0xFFD9F7E2.toInt()
+    const val bubbleIn = 0xFFFFFFFF.toInt()
+    const val tickBlue = 0xFF34A7E0.toInt()
+    const val divider = 0xFFE9EDEF.toInt()
+    const val danger = 0xFFE5383B.toInt()
+    const val ok = 0xFF1DAA61.toInt()
+    const val chip = surface
+    const val ripple = 0x1F000000
+    private val avatarColors = intArrayOf(0xFF5B8DEF.toInt(), 0xFFB774E0.toInt(), 0xFF2FB39A.toInt(), 0xFFF2994A.toInt(),
+        0xFF6C7BF2.toInt(), 0xFFE0A43A.toInt(), 0xFF4CB86B.toInt(), 0xFFE0709C.toInt(), 0xFFEB6B6B.toInt(), 0xFF3AA6C9.toInt())
     fun avatar(id: Long) = avatarColors[(id % avatarColors.size).toInt().let { if (it < 0) -it else it }]
+}
+
+/**
+ * Liquid-glass look for buttons and small surfaces: a translucent fill that is brighter at the top,
+ * a bright inner rim (light catching the edge) and a faint outer hairline. Pair with elevation for
+ * the soft floating shadow. dark = on video / dark backgrounds.
+ */
+fun glass(radius: Float, dark: Boolean = false, tint: Int? = null): android.graphics.drawable.Drawable {
+    val fill = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        if (tint != null) intArrayOf(lighten(tint, 0.22f), tint)
+        else if (dark) intArrayOf(0x4DFFFFFF, 0x1FFFFFFF) else intArrayOf(0xFFFFFFFF.toInt(), 0xF2F6F8F9.toInt())).apply {
+        cornerRadius = radius
+        setStroke(1, if (dark) 0x40000000 else 0x14000000)
+    }
+    val rim = GradientDrawable().apply {
+        cornerRadius = radius
+        setStroke(2, if (tint != null) 0x59FFFFFF else if (dark) 0x66FFFFFF else 0xFFFFFFFF.toInt())
+    }
+    val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(if (dark || tint != null) 0x40FFFFFF else 0x99FFFFFF.toInt(), 0x00FFFFFF)).apply {
+        cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+    }
+    return android.graphics.drawable.LayerDrawable(arrayOf(fill, rim, shine)).apply {
+        setLayerInset(1, 1, 1, 1, 1)
+        setLayerInset(2, 2, 2, 2, 0)
+        setLayerGravity(2, Gravity.TOP or Gravity.FILL_HORIZONTAL)
+        setLayerHeight(2, 0) // set in View via glassShine()
+    }
+}
+
+private fun lighten(c: Int, f: Float): Int {
+    val r = (Color.red(c) + (255 - Color.red(c)) * f).toInt()
+    val g = (Color.green(c) + (255 - Color.green(c)) * f).toInt()
+    val b = (Color.blue(c) + (255 - Color.blue(c)) * f).toInt()
+    return Color.argb(Color.alpha(c), r, g, b)
+}
+
+/** Apply glass() as the view's background (with ripple and floating shadow). */
+fun View.glassBg(radiusDp: Int, dark: Boolean = false, tint: Int? = null, elevationDp: Int = 4) {
+    val d = context.resources.displayMetrics.density
+    val g = glass(radiusDp * d, dark, tint) as android.graphics.drawable.LayerDrawable
+    background = RippleDrawable(ColorStateList.valueOf(if (dark || tint != null) 0x33FFFFFF else C.ripple), g, null)
+    elevation = elevationDp * d
+    addOnLayoutChangeListener { v, _, top, _, bottom, _, ot, _, ob ->
+        if (bottom - top != ob - ot) { g.setLayerHeight(2, (v.height * 0.5f).toInt()); v.invalidate() }
+    }
+    post { g.setLayerHeight(2, (height * 0.5f).toInt()); invalidate() }
 }
 
 fun Context.dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -66,7 +117,7 @@ fun ringCircle(fill: Int, ring: Int, width: Int) = GradientDrawable().apply { sh
 
 fun circle(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
 
-fun ripple(content: android.graphics.drawable.Drawable?) = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), content, null)
+fun ripple(content: android.graphics.drawable.Drawable?) = RippleDrawable(ColorStateList.valueOf(C.ripple), content, null)
 
 fun Context.label(s: CharSequence = "", sp: Float = 15f, color: Int = C.text, bold: Boolean = false, lines: Int = 0) = TextView(this).apply {
     text = s
@@ -107,24 +158,25 @@ fun Context.iconButton(res: Int, tint: Int = C.text, sizeDp: Int = 24, onClick: 
     scaleType = ImageView.ScaleType.CENTER_INSIDE
     val pad = dp(12)
     setPadding(pad, pad, pad, pad)
-    background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, circle(Color.WHITE))
+    background = RippleDrawable(ColorStateList.valueOf(C.ripple), null, circle(Color.WHITE))
     layoutParams = LinearLayout.LayoutParams(dp(sizeDp) + pad * 2, dp(sizeDp) + pad * 2)
     setOnClickListener { onClick() }
 }
 
-/** Filled round button with a hairline ring (header actions, call controls). */
-fun Context.roundButton(res: Int, sizeDp: Int = 44, fill: Int = C.surface2, tint: Int = C.text, iconDp: Int = 20, onClick: () -> Unit) =
+/** Round liquid-glass button (header actions). fill = tint the glass with a colour (e.g. green). */
+fun Context.roundButton(res: Int, sizeDp: Int = 44, fill: Int? = null, tint: Int = C.icon, iconDp: Int = 20, dark: Boolean = false, onClick: () -> Unit) =
     android.widget.FrameLayout(this).apply {
-        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), ringCircle(fill, C.stroke, dp(1)), null)
+        glassBg(sizeDp / 2, dark, fill, elevationDp = 3)
         addView(icon(res, tint, iconDp), android.widget.FrameLayout.LayoutParams(dp(iconDp), dp(iconDp), Gravity.CENTER))
         layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
         setOnClickListener { onClick() }
     }
 
-/** Filter chip ("All", "Unread", …). */
-fun Context.chip(text: String, selected: Boolean, onClick: () -> Unit) = label(text, 14f, if (selected) android.graphics.Color.WHITE else C.text).apply {
+/** Filter chip ("All", "Unread", …): soft green when selected, glass otherwise. */
+fun Context.chip(text: String, selected: Boolean, onClick: () -> Unit) = label(text, 14f, if (selected) C.accentHi else C.text, bold = selected).apply {
     setPadding(dp(16), dp(7), dp(16), dp(7))
-    background = ripple(rounded(if (selected) C.accent else C.surface2, dp(18).toFloat()))
+    if (selected) { background = ripple(rounded(C.accentSoft, dp(18).toFloat())); elevation = 0f }
+    else glassBg(18, elevationDp = 2)
     setOnClickListener { onClick() }
 }
 
@@ -151,14 +203,14 @@ fun Context.ticks(status: Int, sizePx: Int, onAccent: Boolean = false): CharSequ
         MsgStatus.PENDING -> iconSpan(R.drawable.ic_clock, dim, sizePx)
         MsgStatus.SENT -> iconSpan(R.drawable.ic_check, dim, sizePx)
         MsgStatus.DELIVERED -> iconSpan(R.drawable.ic_done_all, dim, sizePx)
-        else -> iconSpan(R.drawable.ic_done_all, if (onAccent) C.tickBlue else C.accentHi, sizePx)
+        else -> iconSpan(R.drawable.ic_done_all, C.tickBlue, sizePx)
     }
 }
 
-fun Context.pillButton(text: String, color: Int = C.accent, onClick: () -> Unit) = label(text, 15f, Color.WHITE, bold = true).apply {
+fun Context.pillButton(text: String, color: Int = C.accent, onClick: () -> Unit) = label(text, 15.5f, Color.WHITE, bold = true).apply {
     gravity = Gravity.CENTER
-    setPadding(dp(20), dp(12), dp(20), dp(12))
-    background = ripple(rounded(color, dp(24).toFloat()))
+    setPadding(dp(20), dp(14), dp(20), dp(14))
+    glassBg(26, tint = color, elevationDp = 3)
     setOnClickListener { onClick() }
 }
 
@@ -183,7 +235,7 @@ fun Activity.headerBar(title: String, subtitle: String? = null, back: Boolean = 
         bar.addView(avatar(avatarFor.first, avatarFor.second, 42).also { (it.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(12) })
     }
     val titles = vbox()
-    val t = label(title, 18f, bold = true, lines = 1)
+    val t = label(title, 18.5f, bold = true, lines = 1)
     val s = label(subtitle ?: "", 13f, C.sub, lines = 1).apply { visibility = if (subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE }
     titles.addView(t); titles.addView(s)
     bar.addView(titles, lp(0, WRAP, 1f))
@@ -202,8 +254,12 @@ fun TextView.setSub(s: String?) {
 }
 
 /** Pad the root for status/navigation bars and the keyboard (Android 15+ is always edge-to-edge). */
-fun Activity.applyInsets(root: View) {
-    window.decorView.setBackgroundColor(C.bg)
+fun Activity.applyInsets(root: View, light: Boolean = true) {
+    window.decorView.setBackgroundColor(if (light) C.bg else Color.BLACK)
+    if (Build.VERSION.SDK_INT >= 30) {
+        val flags = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (light) flags else 0, flags)
+    }
     if (Build.VERSION.SDK_INT >= 30) {
         root.setOnApplyWindowInsetsListener { v, insets ->
             val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
