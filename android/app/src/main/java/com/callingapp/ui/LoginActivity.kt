@@ -108,7 +108,7 @@ class LoginActivity : Activity() {
         val go = pillButton("Continue") {}
         col.addView(go, lp(MATCH, WRAP).apply { topMargin = dp(12) })
         col.addView(orDivider(), lp(MATCH, WRAP).apply { topMargin = dp(18) })
-        col.addView(pillButton("Continue with email", Color.WHITE) {
+        col.addView(pillButton("Continue with email", C.surface2) {
             if (server.visibility == View.VISIBLE) app.prefs.server = server.text.toString().trim()
             showEmail(signUp = false)
         }.apply { setTextColor(C.text) }, lp(MATCH, WRAP).apply { topMargin = dp(18) })

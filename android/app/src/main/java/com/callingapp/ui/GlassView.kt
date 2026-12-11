@@ -24,12 +24,12 @@ import android.widget.FrameLayout
  * into our own RenderNode, which carries a blur RenderEffect. No bitmaps are copied, so scrolling
  * stays smooth. On older phones it falls back to a frosted, mostly opaque fill.
  */
-class GlassView(ctx: Context, private val dark: Boolean = false) : FrameLayout(ctx) {
+class GlassView(ctx: Context, private val dark: Boolean = C.isDark) : FrameLayout(ctx) {
 
     /** The view behind this panel. Must not contain this panel. */
     var source: View? = null
     /** Solid colour behind the blurred copy (the source may have a transparent background). */
-    var backdrop = if (dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+    var backdrop = if (dark) C.bg else 0xFFFFFFFF.toInt()
     var radius = 0f
         set(v) { field = v; clip.reset(); clip.addRoundRect(box, v, v, Path.Direction.CW); invalidateOutline(); invalidate() }
 
@@ -59,8 +59,8 @@ class GlassView(ctx: Context, private val dark: Boolean = false) : FrameLayout(c
         edge.strokeWidth = 1f
         edge.color = if (dark) 0x40000000 else 0x1A000000
         tint.color = when {
-            dark && blurOn -> 0x5914171C
-            dark -> 0xE014171C.toInt()
+            dark && blurOn -> 0x99101010.toInt()
+            dark -> 0xF0101010.toInt()
             blurOn -> 0xA6FFFFFF.toInt()
             else -> 0xF2FFFFFF.toInt()
         }
@@ -87,10 +87,10 @@ class GlassView(ctx: Context, private val dark: Boolean = false) : FrameLayout(c
         super.onSizeChanged(w, h, ow, oh)
         box.set(0f, 0f, w.toFloat(), h.toFloat())
         clip.reset(); clip.addRoundRect(box, radius, radius, Path.Direction.CW)
-        val hi = if (dark) 0x33FFFFFF else 0x8CFFFFFF.toInt()
+        val hi = if (dark) 0x1FFFFFFF else 0x8CFFFFFF.toInt()
         shine.shader = LinearGradient(0f, 0f, 0f, h * 0.55f, hi, 0x00FFFFFF, Shader.TileMode.CLAMP)
         rim.shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
-            if (dark) 0x66FFFFFF else 0xFFFFFFFF.toInt(), if (dark) 0x14FFFFFF else 0x66FFFFFF, Shader.TileMode.CLAMP)
+            if (dark) 0x4DFFFFFF else 0xFFFFFFFF.toInt(), if (dark) 0x0FFFFFFF else 0x66FFFFFF, Shader.TileMode.CLAMP)
     }
 
     /** Copy what's behind us (as a display list, not pixels) into the blurred node. */

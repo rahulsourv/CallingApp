@@ -35,7 +35,7 @@ class NewChatActivity : Activity() {
         groupMode = intent.getBooleanExtra("group", false)
         val col = vbox().apply { setBackgroundColor(C.bg) }
         val (bar, _, sub) = headerBar(if (groupMode) "New group" else "New chat", if (groupMode) "Select members" else "Search people", back = true)
-        if (groupMode) bar.addAction(roundButton(com.callingapp.R.drawable.ic_check, fill = C.accent, tint = android.graphics.Color.WHITE) { nextGroup() })
+        if (groupMode) bar.addAction(roundButton(com.callingapp.R.drawable.ic_check, fill = C.accent, tint = C.onAccent) { nextGroup() })
         col.addView(bar)
 
         val search = field("Search name or phone number")
@@ -47,7 +47,7 @@ class NewChatActivity : Activity() {
                 background = ripple(null)
                 addView(android.widget.FrameLayout(this@NewChatActivity).apply {
                     background = circle(C.accent)
-                    addView(icon(com.callingapp.R.drawable.ic_group, android.graphics.Color.WHITE, 24), android.widget.FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+                    addView(icon(com.callingapp.R.drawable.ic_group, C.onAccent, 24), android.widget.FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
                 }, lp(dp(46), dp(46)))
                 addView(label("New group", 17f, bold = true).apply { setPadding(dp(14), 0, 0, 0) })
                 setOnClickListener { startActivity(Intent(this@NewChatActivity, NewChatActivity::class.java).putExtra("group", true)); finish() }
@@ -73,7 +73,7 @@ class NewChatActivity : Activity() {
                         val on = picked.containsKey(u.id)
                         background = if (on) circle(C.accent) else android.graphics.drawable.GradientDrawable().apply {
                             shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(dp(2), C.sub) }
-                        if (on) addView(icon(com.callingapp.R.drawable.ic_check, android.graphics.Color.WHITE, 16), android.widget.FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+                        if (on) addView(icon(com.callingapp.R.drawable.ic_check, C.onAccent, 16), android.widget.FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
                     }, lp(dp(24), dp(24)))
                 }
             }

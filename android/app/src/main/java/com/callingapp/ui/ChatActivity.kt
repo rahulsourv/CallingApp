@@ -115,7 +115,7 @@ class ChatActivity : Activity() {
         })
         val send = android.widget.FrameLayout(this).apply {
             glassBg(25, tint = C.accent, elevationDp = 4)
-            addView(icon(com.callingapp.R.drawable.ic_send, android.graphics.Color.WHITE, 22),
+            addView(icon(com.callingapp.R.drawable.ic_send, C.onAccent, 22),
                 android.widget.FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER).apply { leftMargin = dp(3) })
             setOnClickListener {
                 val text = input.text.toString().trim()
@@ -215,17 +215,17 @@ class ChatActivity : Activity() {
                 elevation = dp(1).toFloat()
                 if (!c.isGroup) setOnClickListener { app.calls.startCall(c.peer(repo.me), video) }
             }
-            val circleBg = android.widget.FrameLayout(this).apply { background = circle(if (mine) 0x3315884C else C.surface) }
-            circleBg.addView(icon(if (video) com.callingapp.R.drawable.ic_videocam else com.callingapp.R.drawable.ic_call, C.accentHi, 20),
+            val circleBg = android.widget.FrameLayout(this).apply { background = circle(if (mine) 0x26000000 else C.surface) }
+            circleBg.addView(icon(if (video) com.callingapp.R.drawable.ic_videocam else com.callingapp.R.drawable.ic_call, if (mine) C.onAccent else C.accentHi, 20),
                 android.widget.FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
             chip.addView(circleBg, LinearLayout.LayoutParams(dp(40), dp(40)))
             val txt = vbox().apply { setPadding(dp(12), 0, dp(4), 0) }
-            txt.addView(label(Fmt.callText(m.text, mine), 15.5f, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
+            txt.addView(label(Fmt.callText(m.text, mine), 15.5f, if (mine) C.onAccent else C.text, bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
             val sub = SpannableStringBuilder()
             sub.append(iconSpan(if (mine) com.callingapp.R.drawable.ic_call_made else com.callingapp.R.drawable.ic_call_missed,
-                if (ok) C.ok else C.danger, dp(14))).append(" ")
+                if (!ok) C.danger else if (mine) C.onAccent else C.accentHi, dp(14))).append(" ")
             sub.append(Fmt.callSub(m.text) + "  " + Fmt.time(m.ts))
-            txt.addView(label(sub, 12.5f, C.sub), LinearLayout.LayoutParams(WRAP, WRAP))
+            txt.addView(label(sub, 12.5f, if (mine) 0x99000000.toInt() else C.sub), LinearLayout.LayoutParams(WRAP, WRAP))
             chip.addView(txt, LinearLayout.LayoutParams(WRAP, WRAP))
             wrap.addView(chip, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, if (mine) Gravity.END else Gravity.START))
             return wrap
@@ -239,12 +239,12 @@ class ChatActivity : Activity() {
             elevation = dp(1).toFloat()
         }
         if (c.isGroup && !mine) b.addView(label(repo.name(m.from), 13f, C.avatar(m.from), bold = true), LinearLayout.LayoutParams(WRAP, WRAP))
-        b.addView(label(m.text, 16f, C.text).apply { maxWidth = (resources.displayMetrics.widthPixels * 0.74).toInt() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        b.addView(label(m.text, 16f, if (mine) C.onAccent else C.text).apply { maxWidth = (resources.displayMetrics.widthPixels * 0.74).toInt() }, LinearLayout.LayoutParams(WRAP, WRAP))
         val meta = SpannableStringBuilder(Fmt.time(m.ts))
-        meta.setSpan(ForegroundColorSpan(C.sub), 0, meta.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        meta.setSpan(ForegroundColorSpan(if (mine) 0x99000000.toInt() else C.sub), 0, meta.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         if (mine) {
             val st = status(m)
-            meta.append("  ").append(ticks(st, dp(16)))
+            meta.append("  ").append(ticks(st, dp(16), onAccent = true))
         }
         b.addView(label(meta, 11.5f).apply { gravity = Gravity.END }, LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.END })
         row.addView(b, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, if (mine) Gravity.END else Gravity.START))

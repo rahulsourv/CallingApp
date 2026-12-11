@@ -121,9 +121,28 @@ class CallSession(
 
     // ------------------------------------------------------------------ video sources (main thread)
 
+    // The camera in use; flipCamera() changes it. Its mounting angle goes to the peer as the stream rotation.
+    @Volatile private var camId: String? = plan.cameraId
+    @Volatile private var camOrientation: Int = plan.sensorOrientation
+
+    val zoom get() = camera?.zoom ?: 1f
+    val maxZoom get() = camera?.maxZoom ?: 1f
+    fun setZoom(z: Float) { camera?.setZoom(z) }
+
+    /** Switch front <-> back without restarting the encoder: the next keyframe carries the new rotation. */
+    fun switchCamera(id: String, orientation: Int) {
+        if (stopped) return
+        camId = id; camOrientation = orientation
+        val enc = encoder ?: return
+        if (screen != null || camera == null) return // sharing: used when the camera comes back
+        tsToElapsedUs = Long.MIN_VALUE // the other sensor may use a different clock
+        openCamera(id, plan.enc!!.fps, enc)
+        enc.requestKeyFrame()
+    }
+
     private fun startCamera() {
         val cfg = plan.enc ?: return
-        val camId = plan.cameraId ?: return
+        val camId = camId ?: return
         activeEnc = cfg.copy(bitrate = currentBitrate.takeIf { it > 0 } ?: cfg.bitrate)
         val enc = VideoEncoder(activeEnc!!, this)
         enc.start()
@@ -132,9 +151,11 @@ class CallSession(
     }
 
     private fun openCamera(camId: String, fps: Int, enc: VideoEncoder) {
+        val keepZoom = camera?.takeIf { it.cameraId == camId }?.zoom ?: 1f
         camera?.close()
         val cam = CameraSource(ctx, camId, fps) { events.onFatal(it) }
         cam.open(listOfNotNull(localPreview, enc.inputSurface))
+        cam.setZoom(keepZoom)
         camera = cam
     }
 
@@ -173,24 +194,42 @@ class CallSession(
         startCamera()
     }
 
-    /** Activity surfaces come and go (app to background and back); keep media flowing without them. */
+    // A surface can feed only one producer: while the camera lets go of a surface the decoder must wait.
+    @Volatile private var decoderHoldUntil = 0L
+
+    /**
+     * Activity surfaces come and go (app to background and back), and the call screen swaps them
+     * (tap the self-view: camera on the big view, peer on the small one). Media keeps flowing.
+     */
     fun setSurfaces(local: Surface?, remote: Surface?) {
         if (stopped) return
+        val remoteChanged = remote !== remoteSurface
+        val cameraHadRemote = remote != null && remote === localPreview
+        if (remoteChanged) synchronized(decoderLock) {
+            remoteSurface = remote
+            decoder?.release(); decoder = null // frees the surface right away, so the camera may take it
+        }
         if (local !== localPreview) {
             localPreview = local
             val enc = encoder
-            if (screen == null && camera != null && enc != null && plan.cameraId != null) openCamera(plan.cameraId, plan.enc!!.fps, enc)
+            val id = camId
+            if (screen == null && camera != null && enc != null && id != null) openCamera(id, plan.enc!!.fps, enc)
         }
-        synchronized(decoderLock) {
-            if (remote === remoteSurface) return
-            remoteSurface = remote
-            decoder?.release(); decoder = null
-            val cfg = lastRemoteCfg
-            if (remote != null && cfg != null) {
-                createDecoder(cfg, remote)
-                assembler.requestResync()
-                requestKeyFrame()
-            }
+        if (remoteChanged && remote != null) {
+            val wait = if (cameraHadRemote) 400L else 0L
+            decoderHoldUntil = SystemClock.elapsedRealtime() + wait
+            // Off the main thread: decoder start blocks, and the keyframe request goes over the network.
+            Thread({
+                if (wait > 0) try { Thread.sleep(wait) } catch (_: InterruptedException) { return@Thread }
+                if (stopped) return@Thread
+                synchronized(decoderLock) {
+                    if (remoteSurface !== remote || decoder != null) return@synchronized
+                    val cfg = lastRemoteCfg ?: return@synchronized
+                    createDecoder(cfg, remote)
+                    assembler.requestResync()
+                    requestKeyFrame()
+                }
+            }, "surface-swap").start()
         }
     }
 
@@ -315,7 +354,7 @@ class CallSession(
             codec = StreamConfig.codecId(e.mime),
             width = e.width,
             height = e.height,
-            rotation = if (e.screen) 0 else plan.sensorOrientation,
+            rotation = if (e.screen) 0 else camOrientation,
             fps = e.fps,
             csd = csd,
             screen = e.screen,
@@ -394,6 +433,7 @@ class CallSession(
         Log.i(TAG, "remote stream ${cfg.codecLabel} ${cfg.width}x${cfg.height}@${cfg.fps} rot=${cfg.rotation} screen=${cfg.screen}")
         synchronized(decoderLock) {
             lastRemoteCfg = cfg
+            if (SystemClock.elapsedRealtime() < decoderHoldUntil) return // the pending swap creates it
             decoder?.release(); decoder = null
             val surface = remoteSurface ?: return
             createDecoder(cfg, surface)

@@ -113,6 +113,35 @@ class CallManager(private val app: App, private val repo: Repo) {
         finish(c, reason)
     }
 
+    /** True while the back camera is in use. */
+    var rearCamera = false; private set
+
+    /** Front <-> back camera. Returns an error message, or null when it switched. */
+    fun flipCamera(): String? {
+        val s = session ?: return "Camera isn't running yet"
+        val enc = currentEnc ?: return "This is a voice call"
+        val cm = app.getSystemService(android.hardware.camera2.CameraManager::class.java)
+        val want = if (rearCamera) android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
+                   else android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+        for (id in cm.cameraIdList) {
+            val ch = try { cm.getCameraCharacteristics(id) } catch (_: Exception) { continue }
+            if (ch.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) != want) continue
+            val map = ch.get(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: continue
+            // The encoder keeps its size, so the other camera must deliver exactly that size.
+            val sizes = map.getOutputSizes(android.media.MediaCodec::class.java) ?: map.getOutputSizes(android.graphics.SurfaceTexture::class.java) ?: continue
+            if (sizes.none { it.width == enc.width && it.height == enc.height }) continue
+            s.switchCamera(id, ch.get(android.hardware.camera2.CameraCharacteristics.SENSOR_ORIENTATION) ?: 90)
+            rearCamera = !rearCamera
+            changed()
+            return null
+        }
+        return if (rearCamera) "No front camera found" else "No back camera that supports ${enc.width}x${enc.height}"
+    }
+
+    fun setZoom(z: Float) { session?.setZoom(z) }
+    val zoom get() = session?.zoom ?: 1f
+    val maxZoom get() = session?.maxZoom ?: 1f
+
     fun toggleMute() { muted = !muted; session?.setMuted(muted); changed() }
     fun toggleSpeaker() { speaker = !speaker; session?.setSpeaker(speaker); changed() }
 
@@ -372,7 +401,7 @@ class CallManager(private val app: App, private val repo: Repo) {
             repo.openDm(c.peer) { conv -> if (conv != null) repo.sendMessage(conv, text, "call") }
         }
         main.postDelayed({
-            if (call === c) { call = null; muted = false; speaker = true; remoteIsScreen = false; changed() }
+            if (call === c) { call = null; muted = false; speaker = true; remoteIsScreen = false; rearCamera = false; changed() }
         }, 1200)
     }
 

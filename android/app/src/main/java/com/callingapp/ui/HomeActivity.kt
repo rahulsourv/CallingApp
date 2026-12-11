@@ -92,7 +92,7 @@ class HomeActivity : Activity() {
         // new-chat button: green glass square, bottom right above the bar
         fab = FrameLayout(this).apply {
             glassBg(20, tint = C.accent, elevationDp = 8)
-            addView(icon(R.drawable.ic_add, Color.WHITE, 28), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
+            addView(icon(R.drawable.ic_add, C.onAccent, 28), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
             setOnClickListener { startActivity(Intent(this@HomeActivity, NewChatActivity::class.java)) }
         }
         root.addView(fab, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.BOTTOM or Gravity.END).apply { rightMargin = dp(18); bottomMargin = dp(104) })
@@ -183,7 +183,7 @@ class HomeActivity : Activity() {
         val mid = vbox().apply { setPadding(dp(14), 0, 0, 0) }
         val top = hbox()
         top.addView(label(name, 17f, bold = true, lines = 1), lp(0, WRAP, 1f))
-        if (c.lastTs > 0) top.addView(label(Fmt.listTime(c.lastTs), 12f, if (c.unread > 0) C.accent else C.sub, bold = c.unread > 0))
+        if (c.lastTs > 0) top.addView(label(Fmt.listTime(c.lastTs), 12f, if (c.unread > 0) C.accentHi else C.sub, bold = c.unread > 0))
         mid.addView(top)
 
         val bottom = hbox().apply { gravity = Gravity.TOP }
@@ -244,7 +244,7 @@ class HomeActivity : Activity() {
         val mid = vbox().apply { setPadding(dp(14), 0, dp(8), 0) }
         mid.addView(label(name, 16.5f, if (ok || mine) C.text else C.danger, bold = true, lines = 1))
         val sub = SpannableStringBuilder()
-        sub.append(iconSpan(if (mine) R.drawable.ic_call_made else R.drawable.ic_call_missed, if (ok) C.ok else C.danger, dp(15))).append(" ")
+        sub.append(iconSpan(if (mine) R.drawable.ic_call_made else R.drawable.ic_call_missed, if (ok) C.sub else C.danger, dp(15))).append(" ")
         sub.append(if (ok) "${if (video) "Video" else "Voice"} · ${Fmt.callSub(m.text)}" else Fmt.callSub(m.text))
         sub.append("  ·  ").append(Fmt.listTime(m.ts))
         mid.addView(label(sub, 13.5f, C.sub, lines = 1), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(3) })

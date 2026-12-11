@@ -28,31 +28,33 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Colours: light, airy, fresh green accent. Glass surfaces sit on top (see glass()). */
+/** Colours: black, yellow and white with a touch of red. Glass surfaces sit on top (see glass()). */
 object C {
-    const val bg = 0xFFFFFFFF.toInt()          // screen background
-    const val chatBg = 0xFFF3F5F4.toInt()      // behind chat bubbles
-    const val surface = 0xFFF0F2F5.toInt()     // search pill, input, cards
-    const val surface2 = 0xFFE7EAEE.toInt()    // pressed / secondary fills
-    const val stroke = 0x1A000000               // hairline borders
+    const val isDark = true
+    const val bg = 0xFF070707.toInt()          // screen background
+    const val chatBg = 0xFF0C0C0C.toInt()      // behind chat bubbles
+    const val surface = 0xFF181818.toInt()     // search pill, input, cards
+    const val surface2 = 0xFF242424.toInt()    // pressed / secondary fills
+    const val stroke = 0x24FFFFFF               // hairline borders
     const val panel = surface
     const val header = bg
-    const val accent = 0xFF1DAA61.toInt()      // primary green: FAB, send, badges
-    const val accentHi = 0xFF15884C.toInt()    // green text and icons on white
-    const val accentSoft = 0xFFD8F5E3.toInt()  // selected chip / nav pill
-    const val text = 0xFF111B21.toInt()
-    const val sub = 0xFF667781.toInt()
-    const val icon = 0xFF54656F.toInt()
-    const val bubbleOut = 0xFFD9F7E2.toInt()
-    const val bubbleIn = 0xFFFFFFFF.toInt()
-    const val tickBlue = 0xFF34A7E0.toInt()
-    const val divider = 0xFFE9EDEF.toInt()
-    const val danger = 0xFFE5383B.toInt()
-    const val ok = 0xFF1DAA61.toInt()
+    const val accent = 0xFFFFD21F.toInt()      // signal yellow: new chat, send, selected tab
+    const val onAccent = 0xFF0A0A0A.toInt()    // text and icons on yellow
+    const val accentHi = 0xFFFFD21F.toInt()    // yellow text and icons on black
+    const val accentSoft = 0x33FFD21F           // selected chip / nav pill
+    const val text = 0xFFFFFFFF.toInt()
+    const val sub = 0xFF9C9C9C.toInt()
+    const val icon = 0xFFDADADA.toInt()
+    const val bubbleOut = accent
+    const val bubbleIn = 0xFF1C1C1C.toInt()
+    const val tickBlue = 0xFF0A0A0A.toInt()     // read ticks on a yellow bubble
+    const val divider = 0xFF1E1E1E.toInt()
+    const val danger = 0xFFE10600.toInt()      // the little red: hang up, missed, unread, LIVE
+    const val ok = accent
     const val chip = surface
-    const val ripple = 0x1F000000
-    private val avatarColors = intArrayOf(0xFF5B8DEF.toInt(), 0xFFB774E0.toInt(), 0xFF2FB39A.toInt(), 0xFFF2994A.toInt(),
-        0xFF6C7BF2.toInt(), 0xFFE0A43A.toInt(), 0xFF4CB86B.toInt(), 0xFFE0709C.toInt(), 0xFFEB6B6B.toInt(), 0xFF3AA6C9.toInt())
+    const val ripple = 0x29FFFFFF
+    private val avatarColors = intArrayOf(0xFF3A3A3A.toInt(), 0xFF5A4A12.toInt(), 0xFF4A1414.toInt(), 0xFF2E2E2E.toInt(),
+        0xFF6B5A16.toInt(), 0xFF3D3D3D.toInt(), 0xFF5C1818.toInt(), 0xFF4B4B4B.toInt(), 0xFF7A6514.toInt(), 0xFF262626.toInt())
     fun avatar(id: Long) = avatarColors[(id % avatarColors.size).toInt().let { if (it < 0) -it else it }]
 }
 
@@ -61,10 +63,11 @@ object C {
  * a bright inner rim (light catching the edge) and a faint outer hairline. Pair with elevation for
  * the soft floating shadow. dark = on video / dark backgrounds.
  */
-fun glass(radius: Float, dark: Boolean = false, tint: Int? = null): android.graphics.drawable.Drawable {
+fun glass(radius: Float, darkGlass: Boolean = false, tint: Int? = null): android.graphics.drawable.Drawable {
+    val dark = darkGlass || C.isDark
     val fill = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
         if (tint != null) intArrayOf(lighten(tint, 0.22f), tint)
-        else if (dark) intArrayOf(0x4DFFFFFF, 0x1FFFFFFF) else intArrayOf(0xFFFFFFFF.toInt(), 0xF2F6F8F9.toInt())).apply {
+        else if (dark) intArrayOf(0x33FFFFFF, 0x14FFFFFF) else intArrayOf(0xFFFFFFFF.toInt(), 0xF2F6F8F9.toInt())).apply {
         cornerRadius = radius
         setStroke(1, if (dark) 0x40000000 else 0x14000000)
     }
@@ -95,7 +98,7 @@ private fun lighten(c: Int, f: Float): Int {
 fun View.glassBg(radiusDp: Int, dark: Boolean = false, tint: Int? = null, elevationDp: Int = 4) {
     val d = context.resources.displayMetrics.density
     val g = glass(radiusDp * d, dark, tint) as android.graphics.drawable.LayerDrawable
-    background = RippleDrawable(ColorStateList.valueOf(if (dark || tint != null) 0x33FFFFFF else C.ripple), g, null)
+    background = RippleDrawable(ColorStateList.valueOf(if (tint != null) 0x33000000 else 0x33FFFFFF), g, null)
     elevation = elevationDp * d
     addOnLayoutChangeListener { v, _, top, _, bottom, _, ot, _, ob ->
         if (bottom - top != ob - ot) { g.setLayerHeight(2, (v.height * 0.5f).toInt()); v.invalidate() }
@@ -181,11 +184,11 @@ fun Context.chip(text: String, selected: Boolean, onClick: () -> Unit) = label(t
 }
 
 /** Unread counter bubble. */
-fun Context.badge(n: Int) = label(if (n > 99) "99+" else n.toString(), 12f, android.graphics.Color.WHITE, bold = true).apply {
+fun Context.badge(n: Int) = label(if (n > 99) "99+" else n.toString(), 12f, Color.WHITE, bold = true).apply {
     gravity = Gravity.CENTER
     minWidth = dp(22); minHeight = dp(22)
     setPadding(dp(6), 0, dp(6), 0)
-    background = rounded(C.accent, dp(11).toFloat())
+    background = rounded(C.danger, dp(11).toFloat())
 }
 
 /** Inline icon for text (message ticks, call log arrows). */
@@ -196,18 +199,18 @@ fun Context.iconSpan(res: Int, tint: Int, sizePx: Int): CharSequence {
     return SpannableString(" ").apply { setSpan(ImageSpan(d, ImageSpan.ALIGN_BASELINE), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
 }
 
-/** Message status ticks. onAccent: drawn on a blue (outgoing) bubble. */
+/** Message status ticks. onAccent: drawn on a yellow (outgoing) bubble. */
 fun Context.ticks(status: Int, sizePx: Int, onAccent: Boolean = false): CharSequence {
-    val dim = if (onAccent) 0x99FFFFFF.toInt() else C.sub
+    val dim = if (onAccent) 0x8C000000.toInt() else C.sub
     return when (status) {
         MsgStatus.PENDING -> iconSpan(R.drawable.ic_clock, dim, sizePx)
         MsgStatus.SENT -> iconSpan(R.drawable.ic_check, dim, sizePx)
         MsgStatus.DELIVERED -> iconSpan(R.drawable.ic_done_all, dim, sizePx)
-        else -> iconSpan(R.drawable.ic_done_all, C.tickBlue, sizePx)
+        else -> iconSpan(R.drawable.ic_done_all, if (onAccent) C.danger else C.accentHi, sizePx)
     }
 }
 
-fun Context.pillButton(text: String, color: Int = C.accent, onClick: () -> Unit) = label(text, 15.5f, Color.WHITE, bold = true).apply {
+fun Context.pillButton(text: String, color: Int = C.accent, onClick: () -> Unit) = label(text, 15.5f, if (color == C.accent) C.onAccent else C.text, bold = true).apply {
     gravity = Gravity.CENTER
     setPadding(dp(20), dp(14), dp(20), dp(14))
     glassBg(26, tint = color, elevationDp = 3)
@@ -254,7 +257,7 @@ fun TextView.setSub(s: String?) {
 }
 
 /** Pad the root for status/navigation bars and the keyboard (Android 15+ is always edge-to-edge). */
-fun Activity.applyInsets(root: View, light: Boolean = true) {
+fun Activity.applyInsets(root: View, light: Boolean = !C.isDark) {
     window.decorView.setBackgroundColor(if (light) C.bg else Color.BLACK)
     if (Build.VERSION.SDK_INT >= 30) {
         val flags = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS

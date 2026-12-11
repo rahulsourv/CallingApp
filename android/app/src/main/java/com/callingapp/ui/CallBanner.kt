@@ -17,12 +17,12 @@ import com.callingapp.call.CallManager
 /** Green "Tap to return to call" bar (like WhatsApp) shown on chat screens while a call runs. */
 class CallBanner(private val activity: Activity) {
     private val ui = Handler(Looper.getMainLooper())
-    private val text: TextView = activity.label("", 14.5f, Color.WHITE, bold = true, lines = 1)
+    private val text: TextView = activity.label("", 14.5f, C.onAccent, bold = true, lines = 1)
     val view: LinearLayout = activity.hbox().apply {
         gravity = Gravity.CENTER
         setBackgroundColor(C.accent)
         setPadding(activity.dp(12), activity.dp(8), activity.dp(12), activity.dp(8))
-        addView(activity.icon(R.drawable.ic_call, Color.WHITE, 18))
+        addView(activity.icon(R.drawable.ic_call, C.onAccent, 18))
         addView(text, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = activity.dp(8) })
         visibility = View.GONE
         setOnClickListener { activity.startActivity(Intent(activity, CallActivity::class.java)) }
