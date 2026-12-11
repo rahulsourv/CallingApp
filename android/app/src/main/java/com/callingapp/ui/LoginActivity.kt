@@ -2,6 +2,7 @@ package com.callingapp.ui
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -106,6 +107,11 @@ class LoginActivity : Activity() {
         col.addView(serverLink); col.addView(server)
         val go = pillButton("Continue") {}
         col.addView(go, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+        col.addView(orDivider(), lp(MATCH, WRAP).apply { topMargin = dp(18) })
+        col.addView(pillButton("Continue with email", Color.WHITE) {
+            if (server.visibility == View.VISIBLE) app.prefs.server = server.text.toString().trim()
+            showEmail(signUp = false)
+        }.apply { setTextColor(C.text) }, lp(MATCH, WRAP).apply { topMargin = dp(18) })
 
         fun submit() {
             if (busy) return
@@ -133,6 +139,73 @@ class LoginActivity : Activity() {
         go.setOnClickListener { submit() }
         num.setOnEditorActionListener { _, _, _ -> submit(); true }
         num.requestFocus()
+    }
+
+    /** "──── or ────" between the two sign-in options. */
+    private fun orDivider() = hbox().apply {
+        addView(View(this@LoginActivity).apply { setBackgroundColor(C.divider) }, lp(0, dp(1), 1f))
+        addView(label("or", 13.5f, C.sub).apply { setPadding(dp(14), 0, dp(14), 0) })
+        addView(View(this@LoginActivity).apply { setBackgroundColor(C.divider) }, lp(0, dp(1), 1f))
+    }
+
+    /** Second option: email + password. signUp switches between "Sign in" and "Create account". */
+    private fun showEmail(signUp: Boolean) {
+        val col = page()
+        col.addView(roundButton(R.drawable.ic_back) { showPhone() }.apply { layoutParams = lp(dp(44), dp(44)).apply { bottomMargin = dp(24) } })
+        title(col, if (signUp) "Create an account" else "Sign in with email",
+            if (signUp) "Use your email and a password of at least 8 characters." else "Enter the email and password you signed up with.")
+
+        val email = field("Email", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
+        val pwType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        fun hidden(f: EditText) = f.apply { transformationMethod = android.text.method.PasswordTransformationMethod.getInstance(); typeface = android.graphics.Typeface.DEFAULT }
+        val pw = hidden(field("Password", "", pwType))
+        val pw2 = hidden(field("Confirm password", "", pwType))
+        col.addView(email)
+        col.addView(pw, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+        if (signUp) col.addView(pw2, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+        val show = label("Show password", 14f, C.accentHi, bold = true).apply {
+            setPadding(0, dp(12), dp(12), dp(4))
+            setOnClickListener {
+                val isHidden = pw.transformationMethod is android.text.method.PasswordTransformationMethod
+                for (f in listOf(pw, pw2)) {
+                    f.transformationMethod = if (isHidden) null else android.text.method.PasswordTransformationMethod.getInstance()
+                    f.setSelection(f.text.length)
+                }
+                text = if (isHidden) "Hide password" else "Show password"
+            }
+        }
+        col.addView(show, lp(WRAP, WRAP))
+        val st = status(col)
+        col.addView(View(this), lp(1, 0, 1f))
+
+        val go = pillButton(if (signUp) "Create account" else "Sign in") {}
+        col.addView(go, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+        col.addView(label(if (signUp) "Already have an account? Sign in" else "New here? Create an account", 14.5f, C.accentHi, bold = true).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(8))
+            setOnClickListener { showEmail(!signUp) }
+        }, lp(MATCH, WRAP))
+
+        fun submit() {
+            if (busy) return
+            val e = email.text.toString().trim()
+            val p = pw.text.toString()
+            when {
+                !android.util.Patterns.EMAIL_ADDRESS.matcher(e).matches() -> { st.setTextColor(C.danger); st.text = "Enter a valid email address"; return }
+                signUp && p.length < 8 -> { st.setTextColor(C.danger); st.text = "Password must be at least 8 characters"; return }
+                signUp && p != pw2.text.toString() -> { st.setTextColor(C.danger); st.text = "Passwords don't match"; return }
+                p.isEmpty() -> { st.setTextColor(C.danger); st.text = "Enter your password"; return }
+            }
+            busy = true; st.setTextColor(C.sub); st.text = if (signUp) "Creating account…" else "Signing in…"
+            thread {
+                try {
+                    val s = if (signUp) app.repo.api.emailRegister(e, p) else app.repo.api.emailLogin(e, p)
+                    ui.post { onSession(s) }
+                } catch (x: Api.ApiError) { fail(st, x.message) }
+            }
+        }
+        go.setOnClickListener { submit() }
+        (if (signUp) pw2 else pw).setOnEditorActionListener { _, _, _ -> submit(); true }
+        email.requestFocus()
     }
 
     private fun showCode() {
@@ -192,9 +265,9 @@ class LoginActivity : Activity() {
     private fun showName() {
         val col = page()
         title(col, "Your profile", "Add your name so friends know it's you.")
-        val nameAv = avatar(app.prefs.displayName.takeIf { !it.startsWith("+") } ?: "?", app.prefs.userId, 96)
+        val nameAv = avatar(app.prefs.displayName.takeIf { !it.startsWith("+") && '@' !in it } ?: "?", app.prefs.userId, 96)
         col.addView(nameAv, LinearLayout.LayoutParams(dp(96), dp(96)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(28) })
-        val name = field("Your name", app.prefs.displayName.takeIf { !it.startsWith("+") } ?: "",
+        val name = field("Your name", app.prefs.displayName.takeIf { !it.startsWith("+") && '@' !in it } ?: "",
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS).apply { filters = arrayOf(InputFilter.LengthFilter(40)) }
         col.addView(name)
         val st = status(col)

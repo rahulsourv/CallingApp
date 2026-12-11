@@ -54,6 +54,13 @@ Sign-in is phone number → 6-digit code → your name.
 - **Dev mode.** If the server runs with `-dev-otp` and there's no Firebase, codes are printed in
   the server log. This is only for emulators and testing.
 
+## Email sign-in
+
+The second option on the login screen: **Continue with email**. People create an account with an
+email and a password (8+ characters), then add their name. It is always on and needs no SMS setup.
+Passwords are stored only as salted PBKDF2-SHA256 hashes, and an email is locked for 15 minutes
+after 8 wrong passwords. Email addresses are not verified yet (no confirmation mail is sent).
+
 ### Setting up Firebase
 
 1. Go to https://console.firebase.google.com and create a project. Analytics is not needed.

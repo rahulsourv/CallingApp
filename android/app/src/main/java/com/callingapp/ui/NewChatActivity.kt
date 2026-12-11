@@ -67,7 +67,7 @@ class NewChatActivity : Activity() {
                     addView(vbox().apply {
                         setPadding(dp(14), 0, 0, 0)
                         addView(label(u.displayName, 17f, bold = true, lines = 1))
-                        addView(label(if (u.username.startsWith("+")) u.username else "@" + u.username, 14f, C.sub, lines = 1))
+                        addView(label(if (u.username.startsWith("+") || '@' in u.username) u.username else "@" + u.username, 14f, C.sub, lines = 1))
                     }, lp(0, WRAP, 1f))
                     if (groupMode) addView(android.widget.FrameLayout(this@NewChatActivity).apply {
                         val on = picked.containsKey(u.id)

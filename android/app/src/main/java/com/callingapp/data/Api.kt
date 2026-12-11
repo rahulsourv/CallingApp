@@ -21,6 +21,12 @@ class Api(private val prefs: Prefs) {
     fun otpVerify(phone: String, code: String): Session =
         session(post("/api/auth/otp/verify", JSONObject().put("phone", phone).put("code", code)))
 
+    fun emailRegister(email: String, password: String): Session =
+        session(post("/api/auth/email/register", JSONObject().put("email", email).put("password", password)))
+
+    fun emailLogin(email: String, password: String): Session =
+        session(post("/api/auth/email/login", JSONObject().put("email", email).put("password", password)))
+
     fun firebaseLogin(idToken: String): Session = session(post("/api/auth/firebase", JSONObject().put("idToken", idToken)))
 
     fun setName(name: String): UserInfo = UserInfo.from(post("/api/profile", JSONObject().put("displayName", name)).getJSONObject("user"))

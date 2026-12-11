@@ -203,7 +203,8 @@ func (s *Store) Login(username, password string) (*User, string, error) {
 	s.mu.Lock()
 	u := s.byName[strings.ToLower(username)]
 	s.mu.Unlock()
-	if u == nil {
+	if u == nil || u.Hash == "" {
+		hashPassword(password, "00") // same work either way, so timing doesn't reveal which accounts exist
 		return nil, "", ErrBadLogin
 	}
 	if subtle.ConstantTimeCompare([]byte(hashPassword(password, u.Salt)), []byte(u.Hash)) != 1 {

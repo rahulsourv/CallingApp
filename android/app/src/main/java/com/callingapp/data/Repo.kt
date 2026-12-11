@@ -78,7 +78,7 @@ class Repo(val prefs: Prefs, val db: Db, private val notifier: (Msg) -> Unit) : 
         notify("users")
     }
 
-    val needsProfile get() = loggedIn && (prefs.displayName.isBlank() || prefs.displayName == prefs.username && prefs.username.startsWith("+"))
+    val needsProfile get() = loggedIn && (prefs.displayName.isBlank() || prefs.displayName == prefs.username && (prefs.username.startsWith("+") || '@' in prefs.username))
 
     fun start() {
         if (!loggedIn) return

@@ -90,7 +90,50 @@ func main() {
 		writeJSON(w, map[string]any{"token": tok, "user": u.Public(), "isNew": isNew})
 	}
 	mux.HandleFunc("GET /api/auth/config", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"firebase": fb != nil, "devOtp": otp != nil})
+		writeJSON(w, map[string]any{"firebase": fb != nil, "devOtp": otp != nil, "email": true})
+	})
+	guard := newLoginGuard()
+	mux.HandleFunc("POST /api/auth/email/register", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Email, Password string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+			jsonErr(w, 400, "bad request")
+			return
+		}
+		email := normEmail(in.Email)
+		if !emailRe.MatchString(email) || len(email) > 254 {
+			jsonErr(w, 400, "enter a valid email address")
+			return
+		}
+		if len(in.Password) < 8 || len(in.Password) > 128 {
+			jsonErr(w, 400, "password must be 8-128 characters")
+			return
+		}
+		u, tok, err := store.Register(email, "", in.Password)
+		if err != nil {
+			jsonErr(w, 409, "an account with this email already exists, sign in instead")
+			return
+		}
+		writeJSON(w, map[string]any{"token": tok, "user": u.Public(), "isNew": true})
+	})
+	mux.HandleFunc("POST /api/auth/email/login", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Email, Password string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in) != nil {
+			jsonErr(w, 400, "bad request")
+			return
+		}
+		email := normEmail(in.Email)
+		if guard.blocked(email) {
+			jsonErr(w, 429, "too many wrong passwords, try again in 15 minutes")
+			return
+		}
+		u, tok, err := store.Login(email, in.Password)
+		if err != nil || !strings.Contains(u.Username, "@") {
+			guard.fail(email)
+			jsonErr(w, 401, "wrong email or password")
+			return
+		}
+		guard.ok(email)
+		writeJSON(w, map[string]any{"token": tok, "user": u.Public(), "isNew": u.DisplayName == ""})
 	})
 	mux.HandleFunc("POST /api/auth/firebase", func(w http.ResponseWriter, r *http.Request) {
 		if fb == nil {
