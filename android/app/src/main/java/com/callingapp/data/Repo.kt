@@ -30,7 +30,9 @@ class Repo(val prefs: Prefs, val db: Db, private val notifier: (Msg) -> Unit) : 
     val lastSeen = ConcurrentHashMap<Long, Long>()
     val typing = ConcurrentHashMap<Long, Pair<Long, Long>>() // conv -> (user, untilMs)
     @Volatile var activeConv = 0L
+    /** The app is on screen. The server pushes (wakes the phone) only while it's not. */
     @Volatile var foreground = false
+        set(v) { field = v; io.execute { send(JSONObject().put("t", "fg").put("on", v)) } }
     var callHandler: ((JSONObject) -> Unit)? = null
 
     private val listeners = CopyOnWriteArrayList<Listener>()
@@ -86,9 +88,21 @@ class Repo(val prefs: Prefs, val db: Db, private val notifier: (Msg) -> Unit) : 
         io.execute { connect() }
     }
 
+    /** This phone's Firebase Cloud Messaging token: the server uses it to wake us. */
+    fun registerPush(token: String) {
+        prefs.pushToken = token
+        io.execute { if (loggedIn) send(JSONObject().put("t", "push").put("token", token)) }
+    }
+
     fun logout() {
+        val pt = prefs.pushToken
+        prefs.pushToken = ""
         stopped = true
-        ws?.close()
+        val w = ws
+        io.execute {
+            if (pt.isNotEmpty()) send(JSONObject().put("t", "unpush").put("token", pt))
+            w?.close()
+        }
         prefs.clearSession()
         io.execute { db.clearAll() }
         users.clear()
@@ -110,6 +124,8 @@ class Repo(val prefs: Prefs, val db: Db, private val notifier: (Msg) -> Unit) : 
     override fun onOpen() {
         backoffMs = 1000
         send(JSONObject().put("t", "sync").put("after", prefs.lastEventId))
+        send(JSONObject().put("t", "fg").put("on", foreground))
+        prefs.pushToken.takeIf { it.isNotEmpty() }?.let { send(JSONObject().put("t", "push").put("token", it)) }
     }
 
     override fun onText(text: String) {

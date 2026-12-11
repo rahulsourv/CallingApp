@@ -17,6 +17,9 @@ import java.nio.ByteBuffer
  * PONG   : [type][0][t0Us:8][t1Us:8]
  *
  * seq is one counter over all media packets (VIDEO + CONFIG) so the receiver can detect any gap.
+ * Stream 2 (the sharer's camera while their screen is stream 1) uses VIDEO2/CONFIG2/NACK2/PLI2:
+ * same layouts, its own seq counter.
+ * STATE  : [type][flags]   flags bit0 = my camera is on (sent with every PING and on change)
  * flags: bit0 = keyframe, bit1 = retransmission.
  */
 object Proto {
@@ -27,6 +30,11 @@ object Proto {
     const val T_PING: Byte = 5
     const val T_PONG: Byte = 6
     const val T_AUDIO: Byte = 7       // [type][flags][seq:4][captureUs:8][pcm s16le mono 48 kHz, 10 ms]
+    const val T_VIDEO2: Byte = 8
+    const val T_CONFIG2: Byte = 9
+    const val T_NACK2: Byte = 0x0A
+    const val T_PLI2: Byte = 0x0B
+    const val T_STATE: Byte = 0x0C
     const val T_PROBE: Byte = 0x10    // [type][0][nonce:8]  direct-path connectivity check
     const val T_PROBE_ACK: Byte = 0x11
     const val RELAY_BIND: Byte = 0xF0.toByte()   // [type][side:1][token:16]

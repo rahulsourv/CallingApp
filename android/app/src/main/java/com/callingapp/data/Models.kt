@@ -68,6 +68,9 @@ class Prefs(ctx: Context) {
 
     /** Testing only: skip direct connections so calls go through the server relay. */
     val forceRelay get() = p.getBoolean("forceRelay", false)
+    var pushToken: String
+        get() = p.getString("pushToken", "") ?: ""
+        set(v) = p.edit().putString("pushToken", v).apply()
 
     /** "https://name.onrender.com" (TLS, port 443) or "host:port" (plain, for a PC on the LAN). */
     val secure get() = server.startsWith("https://", ignoreCase = true)

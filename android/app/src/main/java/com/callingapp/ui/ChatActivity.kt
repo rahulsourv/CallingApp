@@ -158,7 +158,7 @@ class ChatActivity : Activity() {
         refresh()
         updateHeader()
         repo.markRead(convId)
-        app.notifier.let { (getSystemService(android.app.NotificationManager::class.java)).cancel(convId.toInt()) }
+        app.notifier.clear(convId)
     }
 
     override fun onPause() {

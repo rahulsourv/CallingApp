@@ -45,7 +45,20 @@ func main() {
 	}
 	store := NewStore(*data, db)
 	relay := StartRelay(*relayPort)
-	hub := NewHub(store, relay)
+	var pusher *Pusher
+	if sa := os.Getenv("FIREBASE_SERVICE_ACCOUNT"); sa != "" {
+		var err error
+		if pusher, err = NewPusher(sa); err != nil {
+			log.Printf("push notifications off: %v", err)
+			pusher = nil
+		} else {
+			pusher.OnInvalid = store.DropPushToken
+			log.Printf("push notifications on (Firebase project %s)", pusher.project)
+		}
+	} else {
+		log.Printf("push notifications off (set FIREBASE_SERVICE_ACCOUNT)")
+	}
+	hub := NewHub(store, relay, pusher)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
@@ -114,7 +127,7 @@ func main() {
 		writeJSON(w, map[string]any{"token": tok, "user": u.Public(), "isNew": isNew})
 	}
 	mux.HandleFunc("GET /api/auth/config", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"firebase": fb != nil, "devOtp": otp != nil, "email": true})
+		writeJSON(w, map[string]any{"firebase": fb != nil, "devOtp": otp != nil, "email": true, "push": pusher != nil})
 	})
 	guard := newLoginGuard()
 	mux.HandleFunc("POST /api/auth/email/register", func(w http.ResponseWriter, r *http.Request) {

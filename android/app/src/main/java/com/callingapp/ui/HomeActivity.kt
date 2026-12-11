@@ -70,6 +70,7 @@ class HomeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!repo.loggedIn || repo.needsProfile) { startActivity(Intent(this, LoginActivity::class.java)); finish(); return }
+        App.I.fetchPushToken()
 
         val root = FrameLayout(this).apply { setBackgroundColor(C.bg) }
         val col = vbox()
@@ -328,7 +329,7 @@ class HomeActivity : Activity() {
                 .putExtra(Intent.EXTRA_TEXT, "Let's talk on Callingapp: https://github.com/rahulsourv/CallingApp/releases"), "Invite a friend"))
         }
         item(R.drawable.ic_logout, "Log out", null, C.danger) {
-            repo.logout(); startActivity(Intent(this, LoginActivity::class.java)); finish()
+            App.I.dropPushToken(); repo.logout(); startActivity(Intent(this, LoginActivity::class.java)); finish()
         }
         col.addView(label("Callingapp ${versionName()}", 12.5f, C.sub).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(24) })
@@ -368,13 +369,11 @@ class HomeActivity : Activity() {
                 setOnClickListener { if (tab != t) select(t) }
                 pressScale(0.9f)
             }
-            val inner = vbox().apply { gravity = Gravity.CENTER }
-            inner.addView(icon(t.icon, if (on) C.accentHi else C.icon, 22), LinearLayout.LayoutParams(dp(22), dp(22)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-            inner.addView(label(t.title, 11.5f, if (on) C.text else C.sub, bold = on), LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4) })
-            item.addView(inner, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+            item.contentDescription = t.title
+            item.addView(icon(t.icon, if (on) C.accentHi else C.icon, 24), FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
             if (t == Tab.CHATS && unread > 0) {
                 item.addView(badge(unread).apply { textSize = 10f; minWidth = dp(18); minHeight = dp(18) },
-                    FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { topMargin = dp(2); rightMargin = dp(14) })
+                    FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { topMargin = dp(4); rightMargin = dp(10) })
             }
             nav.addView(item, LinearLayout.LayoutParams(dp(NAV_W), dp(NAV_H)))
         }
@@ -421,7 +420,7 @@ class HomeActivity : Activity() {
     }
 
     companion object {
-        private const val NAV_W = 88
-        private const val NAV_H = 58
+        private const val NAV_W = 76
+        private const val NAV_H = 50
     }
 }

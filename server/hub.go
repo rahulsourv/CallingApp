@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -15,6 +16,15 @@ type Client struct {
 	user *User
 	ws   *WSConn
 	send chan []byte
+	fg   bool // the app is on screen (guarded by Hub.mu)
+}
+
+// A call to someone whose phone is asleep: their phone is woken by push and gets the invite when it connects.
+type pendingCall struct {
+	id      string
+	from    int64
+	invite  []byte
+	expires time.Time
 }
 
 type Hub struct {
@@ -23,10 +33,58 @@ type Hub struct {
 	mu       sync.Mutex
 	clients  map[int64]map[*Client]bool
 	lastSeen map[int64]int64
+	pending  map[int64]*pendingCall
+	pusher   *Pusher
 }
 
-func NewHub(s *Store, r *Relay) *Hub {
-	return &Hub{store: s, relay: r, clients: map[int64]map[*Client]bool{}, lastSeen: map[int64]int64{}}
+func NewHub(s *Store, r *Relay, p *Pusher) *Hub {
+	return &Hub{store: s, relay: r, pusher: p, clients: map[int64]map[*Client]bool{}, lastSeen: map[int64]int64{}, pending: map[int64]*pendingCall{}}
+}
+
+// awake: one of the user's devices has the app on screen (no push needed).
+func (h *Hub) awake(id int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients[id] {
+		if c.fg {
+			return true
+		}
+	}
+	return false
+}
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
+// pushMessage wakes members whose app isn't on screen.
+func (h *Hub) pushMessage(e *Event) {
+	if h.pusher == nil || e.Kind != "msg" || e.Msg == nil {
+		return
+	}
+	from := h.store.User(e.Msg.From)
+	conv := h.store.Conv(e.Msg.Conv)
+	if from == nil || conv == nil {
+		return
+	}
+	title := from.DisplayName
+	if conv.Kind == "group" {
+		title = from.DisplayName + " @ " + conv.Name
+	}
+	body := clip(e.Msg.Text, 300)
+	if e.Msg.Kind == "call" {
+		body = "Call"
+	}
+	data := map[string]string{"t": "msg", "conv": itoa(conv.ID), "id": itoa(e.Msg.ID), "from": itoa(from.ID), "title": title, "body": body}
+	for _, u := range e.To {
+		if u != e.Msg.From && !h.awake(u) {
+			h.pusher.Send(h.store.PushTokens(u), data, 24*time.Hour)
+		}
+	}
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
@@ -80,6 +138,7 @@ func (h *Hub) broadcastEvent(e *Event) {
 	for _, u := range e.To {
 		h.toUser(u, b)
 	}
+	h.pushMessage(e)
 }
 
 func (h *Hub) presence(user int64, online bool) {
@@ -114,7 +173,17 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	first := len(h.clients[u.ID]) == 0
 	h.clients[u.ID][c] = true
+	var ring []byte
+	if p := h.pending[u.ID]; p != nil {
+		if time.Now().Before(p.expires) {
+			ring = p.invite
+		}
+		delete(h.pending, u.ID)
+	}
 	h.mu.Unlock()
+	if ring != nil {
+		c.push(ring)
+	}
 	log.Printf("user %d (%s) connected from %s", u.ID, u.Username, r.RemoteAddr)
 	if first {
 		h.presence(u.ID, true)
@@ -178,6 +247,8 @@ type inMsg struct {
 	CallID   string          `json:"callId"`
 	To       int64           `json:"to"`
 	Data     json.RawMessage `json:"data"`
+	Token    string          `json:"token"`
+	On       bool            `json:"on"`
 }
 
 func (h *Hub) handle(c *Client, raw []byte) {
@@ -273,6 +344,17 @@ func (h *Hub) handle(c *Client, raw []byte) {
 
 	case "call":
 		h.handleCall(c, &m)
+
+	case "push": // this device's FCM token
+		h.store.SetPushToken(me, m.Token)
+
+	case "unpush": // signed out on that phone
+		h.store.DropPushToken(m.Token)
+
+	case "fg": // app came on screen / went to the background
+		h.mu.Lock()
+		c.fg = m.On
+		h.mu.Unlock()
 	}
 }
 
@@ -282,7 +364,12 @@ func (h *Hub) handleCall(c *Client, m *inMsg) {
 	out := map[string]any{"t": "call", "sub": m.Sub, "callId": m.CallID, "from": me, "data": m.Data}
 	switch m.Sub {
 	case "invite":
-		if !h.online(m.To) {
+		tokens := []string(nil)
+		if h.pusher != nil && !h.awake(m.To) {
+			tokens = h.store.PushTokens(m.To)
+		}
+		online := h.online(m.To)
+		if !online && len(tokens) == 0 {
 			c.push(mustJSON(map[string]any{"t": "call", "sub": "unavailable", "callId": m.CallID, "from": m.To}))
 			return
 		}
@@ -292,8 +379,29 @@ func (h *Hub) handleCall(c *Client, m *inMsg) {
 		out["relayWs"] = true
 		out["fromName"] = c.user.DisplayName
 		c.push(mustJSON(map[string]any{"t": "call", "sub": "relay", "callId": m.CallID, "relayPort": h.relay.Port, "relayToken": tok, "relayWs": true}))
-		h.toUser(m.To, mustJSON(out))
+		inv := mustJSON(out)
+		if online {
+			h.toUser(m.To, inv)
+		} else { // asleep: ring as soon as the woken phone connects
+			h.mu.Lock()
+			h.pending[m.To] = &pendingCall{id: m.CallID, from: me, invite: inv, expires: time.Now().Add(40 * time.Second)}
+			h.mu.Unlock()
+		}
+		if len(tokens) > 0 {
+			video := "0"
+			if strings.Contains(string(m.Data), `"video":true`) {
+				video = "1"
+			}
+			h.pusher.Send(tokens, map[string]string{"t": "call", "callId": m.CallID, "from": itoa(me), "name": c.user.DisplayName, "video": video}, 40*time.Second)
+		}
 	case "ringing", "accept", "reject", "busy", "end", "update":
+		if m.Sub == "end" {
+			h.mu.Lock()
+			if p := h.pending[m.To]; p != nil && p.id == m.CallID {
+				delete(h.pending, m.To)
+			}
+			h.mu.Unlock()
+		}
 		h.toUser(m.To, mustJSON(out))
 		if m.Sub == "accept" { // other devices of the callee stop ringing
 			h.mu.Lock()

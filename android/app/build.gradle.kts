@@ -10,8 +10,8 @@ android {
         applicationId = "com.callingapp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.9"
+        versionCode = 10
+        versionName = "0.10"
         buildConfigField("String", "DEFAULT_SERVER", "\"${(project.findProperty("callingapp.server") as String?).orEmpty()}\"")
     }
 
@@ -39,6 +39,7 @@ if (file("google-services.json").exists()) {
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-messaging")
     // firebase-auth calls ContextCompat APIs newer than the androidx.core it pulls in by itself.
     implementation("androidx.core:core:1.17.0")
 }

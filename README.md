@@ -62,6 +62,19 @@ What to know about Render's free plan:
 - Phone sign-in on the hosted server needs Firebase (`FIREBASE_PROJECT`); without it use email sign-in.
   Never turn on `-dev-otp` on a public server.
 
+## Push notifications (messages and calls while the app is closed)
+
+Android cuts a backgrounded app's network, so the server wakes phones with Firebase Cloud Messaging
+(free, no billing needed). The app registers its push token by itself; the server needs permission to send:
+
+1. Firebase console > Project settings > **Service accounts** > **Generate new private key**. Keep the file private.
+2. Render dashboard > the callingapp service > **Environment** > add `FIREBASE_SERVICE_ACCOUNT` and paste
+   the whole JSON file as the value. Save; Render redeploys.
+3. `GET /api/config` then shows `"push": true`.
+
+Messages to a phone whose app isn't on screen come as notifications; a call to a sleeping phone waits up
+to 40 s for it to wake and connect, then rings full screen.
+
 ## Build the app
 
 Needs Android Studio (or its bundled JDK) and the Android SDK.

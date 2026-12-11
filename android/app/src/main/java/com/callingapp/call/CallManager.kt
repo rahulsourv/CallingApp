@@ -64,6 +64,10 @@ class CallManager(private val app: App, private val repo: Repo) {
     var remoteIsScreen = false; private set
     var onRemoteVideoSize: ((Int, Int, Boolean) -> Unit)? = null
     var sharing = false; private set
+    var cameraOn = true; private set
+    var peerCameraOn = true; private set
+    var onPeerCamSize: ((Int, Int) -> Unit)? = null
+    private var peerCamSurface: Surface? = null
 
     val probe: ProbeReport by lazy { DeviceProbe.run(app) }
 
@@ -143,6 +147,10 @@ class CallManager(private val app: App, private val repo: Repo) {
     val zoom get() = session?.zoom ?: 1f
     val maxZoom get() = session?.maxZoom ?: 1f
 
+    fun toggleCamera() { cameraOn = !cameraOn; session?.setCameraOn(cameraOn); changed() }
+
+    fun attachPeerCam(s: Surface?) { peerCamSurface = s; session?.setPeerCamSurface(s) }
+
     fun toggleMute() { muted = !muted; session?.setMuted(muted); changed() }
     fun toggleSpeaker() { speaker = !speaker; session?.setSpeaker(speaker); changed() }
 
@@ -174,7 +182,7 @@ class CallManager(private val app: App, private val repo: Repo) {
         val cfg = screenEncoding()
         if (cfg == null) { projection.stop(); return }
         try {
-            s.startScreenShare(projection, cfg, app.resources.displayMetrics.densityDpi)
+            s.startScreenShare(projection, cfg, app.resources.displayMetrics.densityDpi, sideCamEncoding())
             sharing = true
         } catch (e: Exception) {
             Log.e(TAG, "screen share failed", e)
@@ -200,6 +208,22 @@ class CallManager(private val app: App, private val repo: Repo) {
      * Screen-share encoding: native resolution on capable phones (text stays razor sharp),
      * scaled down on weaker ones; same codec the peer already accepted for the camera.
      */
+    /** My camera beside a shared screen: small (about 640 wide), 15 fps, under 1 Mbps. */
+    private fun sideCamEncoding(): EncodeConfig? {
+        val base = currentEnc ?: return null
+        val id = session?.cameraId ?: return null
+        val cm = app.getSystemService(android.hardware.camera2.CameraManager::class.java)
+        val map = try {
+            cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        } catch (_: Exception) { null } ?: return null
+        val sizes = map.getOutputSizes(android.media.MediaCodec::class.java) ?: map.getOutputSizes(android.graphics.SurfaceTexture::class.java) ?: return null
+        val ratio = maxOf(base.width, base.height).toDouble() / minOf(base.width, base.height)
+        val small = sizes.filter { maxOf(it.width, it.height) in 320..800 }
+        val pick = small.filter { kotlin.math.abs(maxOf(it.width, it.height).toDouble() / minOf(it.width, it.height) - ratio) < 0.05 }
+            .maxByOrNull { it.width * it.height } ?: small.maxByOrNull { it.width * it.height } ?: return null
+        return base.copy(width = pick.width, height = pick.height, fps = 15, bitrate = 700_000, cbr = false, screen = false)
+    }
+
     private fun screenEncoding(): EncodeConfig? {
         val base = currentEnc ?: return null
         val dm = app.resources.displayMetrics
@@ -355,6 +379,8 @@ class CallManager(private val app: App, private val repo: Repo) {
                 onRemoteVideoSize?.invoke(width, height, screen)
             }.let { }
             override fun onShareStopped() { main.post { onShareEnded() } }
+            override fun onPeerCamera(on: Boolean) { main.post { if (call === c) { peerCameraOn = on; changed() } } }
+            override fun onPeerCamSize(width: Int, height: Int) { main.post { onPeerCamSize?.invoke(width, height) } }
             override fun onConnected(path: String) = main.post {
                 if (call === c && c.state == State.CONNECTING) {
                     c.state = State.ACTIVE
@@ -371,6 +397,8 @@ class CallManager(private val app: App, private val repo: Repo) {
         try {
             s.start(localSurface, remoteSurface)
             s.setMuted(muted)
+            s.setCameraOn(cameraOn)
+            s.setPeerCamSurface(peerCamSurface)
         } catch (e: Exception) {
             Log.e(TAG, "media start failed", e)
             hangup("failed")
@@ -415,7 +443,7 @@ class CallManager(private val app: App, private val repo: Repo) {
             repo.openDm(c.peer) { conv -> if (conv != null) repo.sendMessage(conv, text, "call") }
         }
         main.postDelayed({
-            if (call === c) { call = null; muted = false; speaker = true; remoteIsScreen = false; rearCamera = false; changed() }
+            if (call === c) { call = null; muted = false; speaker = true; remoteIsScreen = false; rearCamera = false; cameraOn = true; peerCameraOn = true; changed() }
         }, 1200)
     }
 

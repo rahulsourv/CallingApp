@@ -44,6 +44,10 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
     private val history = arrayOfNulls<ByteArray>(HISTORY)
     private val historySeq = IntArray(HISTORY) { -1 }
     private var seq = 0 // touched only by the media (encoder) thread
+    // stream 2: the camera while the screen is shared
+    private val history2 = arrayOfNulls<ByteArray>(HISTORY2)
+    private val historySeq2 = IntArray(HISTORY2) { -1 }
+    private var seq2 = 0
     @Volatile private var running = false
     private var rx: Thread? = null
     private var tx: Thread? = null
@@ -110,49 +114,56 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
 
     // ---------------------------------------------------------------- sending media (encoder thread)
 
-    fun sendConfig(cfg: StreamConfig) {
+    fun sendConfig(cfg: StreamConfig, stream: Int = 0) {
         val p = ByteArray(Proto.MAX_DATAGRAM)
         val bb = ByteBuffer.wrap(p)
-        val s = seq++
-        bb.put(Proto.T_CONFIG); bb.put(0); bb.putInt(s)
+        val s = if (stream == 0) seq++ else seq2++
+        bb.put(if (stream == 0) Proto.T_CONFIG else Proto.T_CONFIG2); bb.put(0); bb.putInt(s)
         cfg.write(bb)
         val pkt = p.copyOf(bb.position())
-        remember(s, pkt)
+        remember(s, pkt, stream)
         queue.offerLast(pkt)
     }
 
-    fun sendVideoFrame(frameId: Int, data: ByteArray, keyFrame: Boolean, captureUs: Long) {
+    fun sendVideoFrame(frameId: Int, data: ByteArray, keyFrame: Boolean, captureUs: Long, stream: Int = 0) {
         val count = max(1, (data.size + Proto.VIDEO_PAYLOAD - 1) / Proto.VIDEO_PAYLOAD)
         var off = 0
         for (i in 0 until count) {
             val len = min(Proto.VIDEO_PAYLOAD, data.size - off)
             val p = ByteArray(Proto.VIDEO_HDR + len)
             val bb = ByteBuffer.wrap(p)
-            val s = seq++
-            bb.put(Proto.T_VIDEO)
+            val s = if (stream == 0) seq++ else seq2++
+            bb.put(if (stream == 0) Proto.T_VIDEO else Proto.T_VIDEO2)
             bb.put((if (keyFrame) Proto.F_KEY else 0).toByte())
             bb.putInt(s); bb.putInt(frameId)
             bb.putShort(i.toShort()); bb.putShort(count.toShort())
             bb.putLong(captureUs)
             System.arraycopy(data, off, p, Proto.VIDEO_HDR, len)
             off += len
-            remember(s, p)
+            remember(s, p, stream)
             queue.offerLast(p)
         }
     }
 
-    private fun remember(s: Int, p: ByteArray) = synchronized(history) {
-        val i = s and (HISTORY - 1)
-        history[i] = p; historySeq[i] = s
+    private fun remember(s: Int, p: ByteArray, stream: Int) {
+        if (stream == 0) synchronized(history) {
+            val i = s and (HISTORY - 1)
+            history[i] = p; historySeq[i] = s
+        } else synchronized(history2) {
+            val i = s and (HISTORY2 - 1)
+            history2[i] = p; historySeq2[i] = s
+        }
     }
 
     /** Resend packets the peer reported missing. Called on the receive thread. */
-    fun retransmit(seqs: IntArray, n: Int) {
+    fun retransmit(seqs: IntArray, n: Int, stream: Int = 0) {
+        val h = if (stream == 0) history else history2
+        val hs = if (stream == 0) historySeq else historySeq2
         for (k in 0 until n) {
             val s = seqs[k]
-            val orig = synchronized(history) {
-                val i = s and (HISTORY - 1)
-                if (historySeq[i] == s) history[i] else null
+            val orig = synchronized(h) {
+                val i = s and (h.size - 1)
+                if (hs[i] == s) h[i] else null
             } ?: continue
             val copy = orig.copyOf()
             copy[1] = (copy[1].toInt() or Proto.F_RTX).toByte()
@@ -226,7 +237,7 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
     private fun deliver(buf: ByteArray, len: Int, from: InetSocketAddress) {
         if (len < 2 && !(len == 1 && buf[0] == Proto.RELAY_BOUND)) return // the relay's "bound" reply is 1 byte
         val t = buf[0]
-        val media = t == Proto.T_VIDEO || t == Proto.T_CONFIG
+        val media = t == Proto.T_VIDEO || t == Proto.T_CONFIG || t == Proto.T_VIDEO2 || t == Proto.T_CONFIG2
         if (media && simulatedLoss > 0 && Random.nextDouble() < simulatedLoss) {
             stats.simDropped.incrementAndGet()
             return
@@ -241,6 +252,7 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
     companion object {
         private const val TAG = "Transport"
         private const val HISTORY = 1 shl 15 // ~32k packets ≈ 8 s of 40 Mbps video
+        private const val HISTORY2 = 1 shl 12
         private const val BURST_NS = 2_000_000L
     }
 }

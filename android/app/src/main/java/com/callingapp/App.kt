@@ -39,6 +39,22 @@ class App : Application() {
             override fun onActivityDestroyed(a: Activity) = Unit
         })
         repo.start()
+        if (repo.loggedIn) fetchPushToken()
+    }
+
+    /** Ask Firebase for this phone's push token (no-op when the app was built without Firebase). */
+    fun fetchPushToken() {
+        try {
+            com.google.firebase.messaging.FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { if (it.isNotEmpty()) repo.registerPush(it) }
+        } catch (e: Exception) {
+            android.util.Log.i("App", "push unavailable: ${e.message}")
+        }
+    }
+
+    /** On logout: drop this phone's token so the old account stops getting its notifications. */
+    fun dropPushToken() {
+        try { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken() } catch (_: Exception) {}
     }
 
     companion object {

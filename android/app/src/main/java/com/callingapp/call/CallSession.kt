@@ -56,12 +56,27 @@ class CallSession(
     interface Events {
         fun onRemoteVideoSize(width: Int, height: Int, screen: Boolean)
         fun onShareStopped() {}
+        fun onPeerCamera(on: Boolean) {}
+        fun onPeerCamSize(width: Int, height: Int) {}
         fun onConnected(path: String)
         fun onFatal(message: String)
         fun onMediaTimeout()
     }
 
     private val assembler = FrameAssembler(stats, this)
+
+    // Stream 2: my camera while my screen is stream 1 (sender), or the peer's camera beside their screen (receiver).
+    private val assembler2 = FrameAssembler(stats, SideRx())
+    @Volatile private var sideEnc: VideoEncoder? = null
+    private var sideCfg: EncodeConfig? = null
+    private var sideCsd: ByteArray? = null
+    private var sideFrameId = 0
+    private var sideTs = Long.MIN_VALUE
+    @Volatile var cameraOn = true; private set
+    @Volatile var peerCameraOn = true; private set
+    @Volatile private var decoder2: VideoDecoder? = null
+    @Volatile private var peerCamSurface: Surface? = null
+    private var lastCfg2: StreamConfig? = null
     @Volatile private var encoder: VideoEncoder? = null
     private var camera: CameraSource? = null
     private var screen: ScreenSource? = null
@@ -124,6 +139,7 @@ class CallSession(
     // The camera in use; flipCamera() changes it. Its mounting angle goes to the peer as the stream rotation.
     @Volatile private var camId: String? = plan.cameraId
     @Volatile private var camOrientation: Int = plan.sensorOrientation
+    val cameraId get() = camId
 
     val zoom get() = camera?.zoom ?: 1f
     val maxZoom get() = camera?.maxZoom ?: 1f
@@ -147,7 +163,7 @@ class CallSession(
         val enc = VideoEncoder(activeEnc!!, this)
         enc.start()
         encoder = enc
-        openCamera(camId, cfg.fps, enc)
+        if (cameraOn) openCamera(camId, cfg.fps, enc)
     }
 
     private fun openCamera(camId: String, fps: Int, enc: VideoEncoder) {
@@ -163,12 +179,13 @@ class CallSession(
         screen?.stop(); screen = null
         camera?.close(); camera = null
         encoder?.stop(); encoder = null
+        sideEnc?.stop(); sideEnc = null; sideCsd = null
         csd = null
         tsToElapsedUs = Long.MIN_VALUE // the new source may use a different clock
     }
 
     /** Replace the camera with the phone screen (Discord-style "Share screen"). */
-    fun startScreenShare(projection: android.media.projection.MediaProjection, cfg: EncodeConfig, dpi: Int) {
+    fun startScreenShare(projection: android.media.projection.MediaProjection, cfg: EncodeConfig, dpi: Int, side: EncodeConfig?) {
         if (stopped) { projection.stop(); return }
         stopVideoSource()
         var c = cfg
@@ -182,6 +199,134 @@ class CallSession(
         val src = ScreenSource(projection, c.width, c.height, dpi) { stopScreenShare(); events.onShareStopped() }
         src.start(enc.inputSurface)
         screen = src
+        sideCfg = side
+        if (cameraOn) startSideCamera()
+    }
+
+    /** While sharing, the camera keeps going as a small second stream (until it's turned off). */
+    private fun startSideCamera() {
+        val cfg = sideCfg ?: return
+        val id = camId ?: return
+        if (sideEnc != null) return
+        try {
+            val enc = VideoEncoder(cfg, SideTx())
+            enc.start()
+            sideEnc = enc
+            sideTs = Long.MIN_VALUE
+            openCamera(id, cfg.fps, enc)
+        } catch (e: Exception) {
+            Log.w(TAG, "camera beside the screen failed", e)
+            stopSideCamera()
+        }
+    }
+
+    private fun stopSideCamera() {
+        camera?.close(); camera = null
+        sideEnc?.stop(); sideEnc = null; sideCsd = null
+    }
+
+    /** Camera on/off. Off: the peer sees my avatar instead of a frozen picture. */
+    fun setCameraOn(on: Boolean) {
+        if (stopped || on == cameraOn) return
+        cameraOn = on
+        if (screen != null) {
+            if (on) startSideCamera() else stopSideCamera()
+        } else {
+            val enc = encoder
+            val id = camId
+            if (on && enc != null && id != null) { openCamera(id, plan.enc!!.fps, enc); enc.requestKeyFrame() }
+            if (!on) { camera?.close(); camera = null }
+        }
+        stateDirty = true // sent from the network thread (never the main thread)
+    }
+
+    @Volatile private var stateDirty = false
+
+    private fun sendState() = transport.sendControl(byteArrayOf(Proto.T_STATE, if (cameraOn) 1 else 0))
+
+    /** Where the peer's camera goes while they share their screen (null: not shown). */
+    fun setPeerCamSurface(surface: Surface?) {
+        if (stopped) return
+        synchronized(decoderLock) {
+            if (surface === peerCamSurface) return
+            peerCamSurface = surface
+            decoder2?.release(); decoder2 = null
+        }
+        if (surface != null) Thread({
+            synchronized(decoderLock) {
+                if (stopped || peerCamSurface !== surface || decoder2 != null) return@synchronized
+                val cfg = lastCfg2 ?: return@synchronized
+                createDecoder2(cfg, surface)
+                assembler2.requestResync()
+            }
+            transport.sendControl(byteArrayOf(Proto.T_PLI2, 0))
+        }, "peer-cam").start()
+    }
+
+    private fun createDecoder2(cfg: StreamConfig, surface: Surface) {
+        val dec = VideoDecoder(cfg, surface) { }
+        try {
+            dec.start()
+            decoder2 = dec
+            val rotated = cfg.rotation % 180 != 0
+            events.onPeerCamSize(if (rotated) cfg.height else cfg.width, if (rotated) cfg.width else cfg.height)
+        } catch (e: Exception) {
+            Log.w(TAG, "peer camera decoder failed", e)
+            try { dec.release() } catch (_: Exception) {}
+        }
+    }
+
+    private inner class SideTx : VideoEncoder.Listener {
+        override fun onCodecConfig(csd: ByteArray) {
+            sideCsd = csd
+            transport.sendConfig(sideConfig(csd), 1)
+        }
+
+        override fun onEncodedFrame(data: ByteArray, keyFrame: Boolean, ptsUs: Long) {
+            if (sideTs == Long.MIN_VALUE) {
+                val real = SystemClock.elapsedRealtimeNanos() / 1000
+                val mono = System.nanoTime() / 1000
+                sideTs = if (kotlin.math.abs(real - ptsUs) <= kotlin.math.abs(mono - ptsUs)) 0L else real - mono
+            }
+            if (keyFrame) sideCsd?.let { transport.sendConfig(sideConfig(it), 1) }
+            transport.sendVideoFrame(sideFrameId++, data, keyFrame, ptsUs + sideTs, 1)
+        }
+
+        override fun onEncoderError(e: Exception) { Log.w(TAG, "camera encoder (beside screen)", e) }
+
+        private fun sideConfig(csd: ByteArray): StreamConfig {
+            val c = sideCfg!!
+            return StreamConfig(StreamConfig.codecId(c.mime), c.width, c.height, camOrientation, c.fps, csd)
+        }
+    }
+
+    private inner class SideRx : FrameAssembler.Output {
+        override fun onStreamConfig(cfg: StreamConfig) {
+            if (stopped) return
+            synchronized(decoderLock) {
+                lastCfg2 = cfg
+                decoder2?.release(); decoder2 = null
+                val surface = peerCamSurface ?: return
+                createDecoder2(cfg, surface)
+            }
+        }
+
+        override fun onFrame(data: ByteArray, keyFrame: Boolean, captureUs: Long) {
+            synchronized(decoderLock) {
+                try { decoder2?.submit(data, keyFrame, captureUs) } catch (_: IllegalStateException) {}
+            }
+        }
+
+        override fun sendNack(seqs: IntArray, n: Int) {
+            val bb = ByteBuffer.wrap(ctrl)
+            bb.put(Proto.T_NACK2); bb.put(0); bb.putShort(n.toShort())
+            for (i in 0 until n) bb.putInt(seqs[i])
+            transport.sendControl(ctrl, bb.position())
+        }
+
+        override fun requestKeyFrame() {
+            if (plan.receiveVideo) transport.sendControl(byteArrayOf(Proto.T_PLI2, 0))
+        }
     }
 
     /** Back to the camera. */
@@ -211,9 +356,10 @@ class CallSession(
         }
         if (local !== localPreview) {
             localPreview = local
-            val enc = encoder
+            val enc = if (screen == null) encoder else sideEnc
+            val fps = if (screen == null) plan.enc!!.fps else sideCfg?.fps ?: 15
             val id = camId
-            if (screen == null && camera != null && enc != null && id != null) openCamera(id, plan.enc!!.fps, enc)
+            if (camera != null && enc != null && id != null) openCamera(id, fps, enc)
         }
         if (remoteChanged && remote != null) {
             val wait = if (cameraHadRemote) 400L else 0L
@@ -238,10 +384,11 @@ class CallSession(
         screen?.stop(); screen = null
         camera?.close(); camera = null
         encoder?.stop(); encoder = null
+        sideEnc?.stop(); sideEnc = null
         audio?.stop(); audio = null
         transport.listener = null
         transport.close()
-        synchronized(decoderLock) { decoder?.release(); decoder = null }
+        synchronized(decoderLock) { decoder?.release(); decoder = null; decoder2?.release(); decoder2 = null }
     }
 
     fun forceKeyFrame() { encoder?.requestKeyFrame() }
@@ -370,6 +517,21 @@ class CallSession(
                 lastMediaRxNs = now
                 if (plan.receiveVideo) assembler.onPacket(buf, len, now)
             }
+            Proto.T_VIDEO2, Proto.T_CONFIG2 -> {
+                lastMediaRxNs = now
+                if (plan.receiveVideo) assembler2.onPacket(buf, len, now)
+            }
+            Proto.T_NACK2 -> {
+                val bb = ByteBuffer.wrap(buf, 2, len - 2)
+                val n = (bb.getShort().toInt() and 0xFFFF).coerceAtMost((len - 4) / 4)
+                val seqs = IntArray(n) { bb.getInt() }
+                transport.retransmit(seqs, n, 1)
+            }
+            Proto.T_PLI2 -> sideEnc?.requestKeyFrame()
+            Proto.T_STATE -> {
+                val on = buf[1].toInt() and 1 != 0
+                if (on != peerCameraOn) { peerCameraOn = on; events.onPeerCamera(on) }
+            }
             Proto.T_AUDIO -> { lastMediaRxNs = now; audio?.onPacket(buf, len) }
             Proto.T_NACK -> {
                 val bb = ByteBuffer.wrap(buf, 2, len - 2)
@@ -420,8 +582,11 @@ class CallSession(
         connectivityTick(nowNs)
         if (transport.peer == null) return
         assembler.onTick(nowNs)
+        assembler2.onTick(nowNs)
+        if (stateDirty) { stateDirty = false; sendState() }
         if (nowNs - lastPingNs > 500_000_000L) {
             lastPingNs = nowNs
+            sendState()
             val bb = ByteBuffer.wrap(ctrl)
             bb.put(Proto.T_PING); bb.put(0); bb.putLong(nowUs())
             transport.sendControl(ctrl, bb.position())

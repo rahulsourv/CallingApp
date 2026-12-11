@@ -67,46 +67,26 @@ fun glass(radius: Float, darkGlass: Boolean = false, tint: Int? = null): android
     LiquidGlass(radius, darkGlass || C.isDark, tint)
 
 /**
- * Liquid glass, like Apple's: a see-through body, a specular rim that is bright where light hits
- * (top-left and bottom-right corners) and fades along the sides, a soft top shine and a faint
- * glow along the bottom edge where light bounces back inside the glass.
+ * Frosted surface: a soft translucent fill and one fine hairline edge. No bright rims or shine,
+ * so it stays calm on the black theme. Tinted (yellow / red) buttons are flat colour.
  */
 class LiquidGlass(private val radius: Float, private val dark: Boolean, private val tint: Int?) : android.graphics.drawable.Drawable() {
     private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val shine = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val glow = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    private val rim = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
-    private val edge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 1f }
+    private val edge = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
     private val r = android.graphics.RectF()
 
     override fun onBoundsChange(b: android.graphics.Rect) {
-        val w = b.width().toFloat(); val h = b.height().toFloat()
         r.set(b)
-        val clamp = android.graphics.Shader.TileMode.CLAMP
-        fill.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.bottom.toFloat(),
-            if (tint != null) intArrayOf(lighten(tint, 0.28f), tint) else if (dark) intArrayOf(0x2EFFFFFF, 0x0FFFFFFF) else intArrayOf(0xFFFFFFFF.toInt(), 0xF0F6F8F9.toInt()),
-            null, clamp)
-        shine.shader = android.graphics.LinearGradient(0f, b.top.toFloat(), 0f, b.top + h * 0.5f,
-            if (tint != null || dark) 0x38FFFFFF else 0x99FFFFFF.toInt(), 0x00FFFFFF, clamp)
-        glow.shader = android.graphics.LinearGradient(0f, b.bottom.toFloat(), 0f, b.bottom - h * 0.35f,
-            if (tint != null) 0x26FFFFFF else 0x14FFFFFF, 0x00FFFFFF, clamp)
-        rim.strokeWidth = maxOf(1.5f, minOf(w, h) / 40f)
-        val hi = if (tint != null) 0xA6FFFFFF.toInt() else if (dark) 0x8CFFFFFF.toInt() else 0xFFFFFFFF.toInt()
-        val lo = if (tint != null) 0x26FFFFFF else if (dark) 0x14FFFFFF else 0x80FFFFFF.toInt()
-        val mid = if (tint != null) 0x4DFFFFFF else if (dark) 0x40FFFFFF else 0xCCFFFFFF.toInt()
-        rim.shader = android.graphics.LinearGradient(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(),
-            intArrayOf(hi, lo, lo, mid), floatArrayOf(0f, 0.38f, 0.62f, 1f), clamp)
-        edge.color = if (dark) 0x59000000 else 0x14000000
+        fill.shader = null
+        fill.color = tint ?: if (dark) 0x1FFFFFFF else 0xF2FFFFFF.toInt()
+        edge.strokeWidth = 1f
+        edge.color = if (tint != null) 0x00000000 else if (dark) 0x17FFFFFF else 0x14000000
     }
 
     override fun draw(c: android.graphics.Canvas) {
         val rad = minOf(radius, r.height() / 2)
         c.drawRoundRect(r, rad, rad, fill)
-        c.drawRoundRect(r, rad, rad, shine)
-        c.drawRoundRect(r, rad, rad, glow)
-        c.drawRoundRect(r, rad, rad, edge)
-        val i = rim.strokeWidth / 2 + 0.5f
-        c.drawRoundRect(r.left + i, r.top + i, r.right - i, r.bottom - i, rad - i, rad - i, rim)
+        if (edge.color != 0) c.drawRoundRect(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f, rad, rad, edge)
     }
 
     override fun getOutline(o: android.graphics.Outline) = o.setRoundRect(bounds, minOf(radius, bounds.height() / 2f))

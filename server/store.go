@@ -20,13 +20,14 @@ import (
 )
 
 type User struct {
-	ID          int64  `json:"id" bson:"_id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"displayName"`
-	Phone       string `json:"phone,omitempty" bson:",omitempty"`
-	Salt        string `json:"salt,omitempty"`
-	Hash        string `json:"hash,omitempty"`
-	Created     int64  `json:"created"`
+	ID          int64    `json:"id" bson:"_id"`
+	Username    string   `json:"username"`
+	DisplayName string   `json:"displayName"`
+	Phone       string   `json:"phone,omitempty" bson:",omitempty"`
+	Salt        string   `json:"salt,omitempty"`
+	Hash        string   `json:"hash,omitempty"`
+	Created     int64    `json:"created"`
+	Push        []string `json:"push,omitempty" bson:"push,omitempty"` // FCM device tokens
 }
 
 type PublicUser struct {
@@ -330,6 +331,65 @@ func (s *Store) UserByToken(tok string) *User {
 		return s.users[id]
 	}
 	return nil
+}
+
+// SetPushToken ties an FCM device token to a user (a phone belongs to one account at a time).
+func (s *Store) SetPushToken(id int64, token string) {
+	if token == "" || len(token) > 4096 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.users[id]
+	if u == nil {
+		return
+	}
+	for _, o := range s.users {
+		if o.ID == id {
+			continue
+		}
+		if i := indexOf(o.Push, token); i >= 0 {
+			o.Push = append(o.Push[:i:i], o.Push[i+1:]...)
+			s.touchUser(o)
+		}
+	}
+	if indexOf(u.Push, token) >= 0 {
+		return
+	}
+	u.Push = append(u.Push, token)
+	if len(u.Push) > 5 {
+		u.Push = u.Push[len(u.Push)-5:]
+	}
+	s.touchUser(u)
+}
+
+func (s *Store) DropPushToken(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, u := range s.users {
+		if i := indexOf(u.Push, token); i >= 0 {
+			u.Push = append(u.Push[:i:i], u.Push[i+1:]...)
+			s.touchUser(u)
+		}
+	}
+}
+
+func (s *Store) PushTokens(id int64) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u := s.users[id]; u != nil {
+		return append([]string(nil), u.Push...)
+	}
+	return nil
+}
+
+func indexOf(list []string, v string) int {
+	for i, x := range list {
+		if x == v {
+			return i
+		}
+	}
+	return -1
 }
 
 func (s *Store) User(id int64) *User {

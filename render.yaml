@@ -18,3 +18,6 @@ services:
         value: callingapp
       - key: RELAY_UDP_PORT
         value: "0"
+      # Push notifications (wake phones whose app is closed): the Firebase service account JSON.
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false

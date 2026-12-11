@@ -93,12 +93,12 @@ class GlassView(ctx: Context, private val dark: Boolean = C.isDark) : FrameLayou
         clip.reset(); clip.addRoundRect(box, radius, radius, Path.Direction.CW)
         val hi = if (dark) 0x1FFFFFFF else 0x8CFFFFFF.toInt()
         shine.shader = LinearGradient(0f, 0f, 0f, h * 0.55f, hi, 0x00FFFFFF, Shader.TileMode.CLAMP)
-        // Specular rim: light catches the top-left and bottom-right corners, the sides stay faint.
-        rim.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
-            if (dark) intArrayOf(0x99FFFFFF.toInt(), 0x1AFFFFFF, 0x1AFFFFFF, 0x73FFFFFF)
-            else intArrayOf(0xFFFFFFFF.toInt(), 0x80FFFFFF.toInt(), 0x80FFFFFF.toInt(), 0xFFFFFFFF.toInt()),
-            floatArrayOf(0f, 0.3f, 0.7f, 1f), Shader.TileMode.CLAMP)
-        if (radius > 0 && dark && !clear) tint.color = if (blurOn) 0x6B121212 else 0xE6121212.toInt() // floating pill: more see-through
+        // Calm frosted look: a single hairline edge, no bright rim, almost no shine.
+        rim.shader = null
+        rim.strokeWidth = 1f
+        rim.color = if (dark) 0x1AFFFFFF else 0x1F000000
+        shine.shader = LinearGradient(0f, 0f, 0f, h * 0.5f, if (dark) 0x0AFFFFFF else 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
+        if (radius > 0 && dark && !clear) tint.color = if (blurOn) 0xC7141414.toInt() else 0xF2141414.toInt()
     }
 
     /** Copy what's behind us (as a display list, not pixels) into the blurred node. */
@@ -149,16 +149,15 @@ class LiquidLens(ctx: Context) : View(ctx) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         box.set(0f, 0f, w.toFloat(), h.toFloat())
-        fill.shader = LinearGradient(0f, 0f, 0f, h.toFloat(), 0x38FFFFFF, 0x14FFFFFF, Shader.TileMode.CLAMP)
-        rim.shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(),
-            intArrayOf(0x8CFFFFFF.toInt(), 0x1AFFFFFF, 0x1AFFFFFF, 0x66FFFFFF), floatArrayOf(0f, 0.35f, 0.65f, 1f), Shader.TileMode.CLAMP)
+        fill.shader = null
+        fill.color = 0x24FFFFFF
+        rim.shader = null
+        rim.color = 0
     }
 
     override fun onDraw(c: Canvas) {
         val r = height / 2f
         c.drawRoundRect(box, r, r, fill)
-        val i = rim.strokeWidth / 2
-        c.drawRoundRect(box.left + i, box.top + i, box.right - i, box.bottom - i, r - i, r - i, rim)
     }
 
     /** Glide to x (in the parent). */
@@ -173,8 +172,8 @@ class LiquidLens(ctx: Context) : View(ctx) {
                 val t = it.animatedFraction
                 translationX = from + (x - from) * Ease.expoOut.getInterpolation(t)
                 val stretch = kotlin.math.sin(Math.PI * minOf(1f, t * 1.6f)).toFloat() // peaks early, settles
-                scaleX = 1f + 0.22f * stretch
-                scaleY = 1f - 0.10f * stretch
+                scaleX = 1f + 0.10f * stretch
+                scaleY = 1f - 0.04f * stretch
             }
             start()
         }

@@ -57,7 +57,7 @@ class FrameAssembler(private val stats: Stats, private val out: Output) {
         val seq = bb.getInt()
         trackSeq(seq, nowNs)
         when (type) {
-            Proto.T_CONFIG -> {
+            Proto.T_CONFIG, Proto.T_CONFIG2 -> {
                 val cfg = StreamConfig.read(bb)
                 if (cfg != config) {
                     config = cfg
@@ -66,7 +66,7 @@ class FrameAssembler(private val stats: Stats, private val out: Output) {
                 }
                 tryDeliver(nowNs)
             }
-            Proto.T_VIDEO -> {
+            Proto.T_VIDEO, Proto.T_VIDEO2 -> {
                 if (len < Proto.VIDEO_HDR) return
                 val frameId = bb.getInt()
                 val idx = bb.getShort().toInt() and 0xFFFF
