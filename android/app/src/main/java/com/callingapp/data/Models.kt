@@ -66,8 +66,15 @@ class Prefs(ctx: Context) {
         get() = p.getLong("lastEventId", 0)
         set(v) = p.edit().putLong("lastEventId", v).apply()
 
-    val serverHost get() = server.substringBefore(':')
-    val serverPort get() = server.substringAfter(':', "8080").toIntOrNull() ?: 8080
+    /** Testing only: skip direct connections so calls go through the server relay. */
+    val forceRelay get() = p.getBoolean("forceRelay", false)
+
+    /** "https://name.onrender.com" (TLS, port 443) or "host:port" (plain, for a PC on the LAN). */
+    val secure get() = server.startsWith("https://", ignoreCase = true)
+    private val hostPort get() = server.substringAfter("://").trimEnd('/')
+    val serverHost get() = hostPort.substringBefore(':')
+    val serverPort get() = hostPort.substringAfter(':', "").toIntOrNull() ?: if (secure) 443 else 8080
+    val httpBase get() = (if (secure) "https://" else "http://") + hostPort
 
     fun clearSession() = p.edit().remove("token").remove("userId").remove("username").remove("displayName").remove("lastEventId").apply()
 
@@ -75,6 +82,8 @@ class Prefs(ctx: Context) {
         /** The emulator reaches the host PC at 10.0.2.2. */
         fun isEmulator() = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") ||
             Build.MODEL.contains("sdk_gphone") || Build.PRODUCT.contains("sdk")
-        fun defaultServer() = if (isEmulator()) "10.0.2.2:8080" else "192.168.0.193:8080"
+        fun defaultServer() = com.callingapp.BuildConfig.DEFAULT_SERVER.ifBlank {
+            if (isEmulator()) "10.0.2.2:8080" else "192.168.0.193:8080"
+        }
     }
 }

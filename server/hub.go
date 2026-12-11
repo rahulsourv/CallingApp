@@ -289,8 +289,9 @@ func (h *Hub) handleCall(c *Client, m *inMsg) {
 		tok := h.relay.Allocate()
 		out["relayPort"] = h.relay.Port
 		out["relayToken"] = tok
+		out["relayWs"] = true
 		out["fromName"] = c.user.DisplayName
-		c.push(mustJSON(map[string]any{"t": "call", "sub": "relay", "callId": m.CallID, "relayPort": h.relay.Port, "relayToken": tok}))
+		c.push(mustJSON(map[string]any{"t": "call", "sub": "relay", "callId": m.CallID, "relayPort": h.relay.Port, "relayToken": tok, "relayWs": true}))
 		h.toUser(m.To, mustJSON(out))
 	case "ringing", "accept", "reject", "busy", "end", "update":
 		h.toUser(m.To, mustJSON(out))

@@ -6,21 +6,44 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9_.]{3,24}$`)
 
 func main() {
-	addr := flag.String("addr", ":8080", "HTTP/WebSocket listen address")
-	relayPort := flag.Int("relay", 7001, "UDP relay port")
-	data := flag.String("data", "data.json", "data file")
-	fbProject := flag.String("firebase-project", "", "Firebase project ID for phone sign-in")
+	// Hosts like Render pass settings as environment variables; flags win when both are given.
+	defAddr := ":8080"
+	if p := os.Getenv("PORT"); p != "" {
+		defAddr = ":" + p
+	}
+	defRelay := 7001
+	if v, err := strconv.Atoi(os.Getenv("RELAY_UDP_PORT")); err == nil {
+		defRelay = v
+	}
+	addr := flag.String("addr", defAddr, "HTTP/WebSocket listen address (env PORT)")
+	relayPort := flag.Int("relay", defRelay, "UDP relay port, 0 = WebSocket relay only (env RELAY_UDP_PORT)")
+	data := flag.String("data", "data.json", "data file, used when no MongoDB is set")
+	mongoURI := flag.String("mongo", os.Getenv("MONGODB_URI"), "MongoDB connection string (env MONGODB_URI)")
+	mongoDB := flag.String("mongo-db", envOr("MONGODB_DB", "callingapp"), "MongoDB database name (env MONGODB_DB)")
+	fbProject := flag.String("firebase-project", os.Getenv("FIREBASE_PROJECT"), "Firebase project ID for phone sign-in (env FIREBASE_PROJECT)")
 	devOTP := flag.Bool("dev-otp", false, "allow log-printed OTP codes (development only)")
 	flag.Parse()
 
-	store := NewStore(*data)
+	var db *MongoStore
+	if *mongoURI != "" {
+		var err error
+		if db, err = OpenMongo(*mongoURI, *mongoDB); err != nil {
+			log.Fatalf("MongoDB: %v", err)
+		}
+		log.Printf("storing data in MongoDB database %q", *mongoDB)
+	} else {
+		log.Printf("storing data in %s (set MONGODB_URI to use MongoDB)", *data)
+	}
+	store := NewStore(*data, db)
 	relay := StartRelay(*relayPort)
 	hub := NewHub(store, relay)
 
@@ -74,6 +97,7 @@ func main() {
 		writeJSON(w, map[string]any{"users": store.Search(r.URL.Query().Get("q"), u.ID)})
 	})
 	mux.HandleFunc("GET /ws", hub.ServeWS)
+	mux.HandleFunc("GET /relay", relay.ServeWS)
 
 	var fb *FirebaseVerifier
 	if *fbProject != "" {
@@ -203,6 +227,13 @@ func main() {
 		log.Printf("reachable at http://%s%s", a, *addr)
 	}
 	log.Fatal(http.ListenAndServe(*addr, mux))
+}
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

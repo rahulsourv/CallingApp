@@ -10,6 +10,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
 
 /**
@@ -21,11 +24,14 @@ class WsClient(
     private val port: Int,
     private val path: String,
     private val listener: Listener,
+    private val secure: Boolean = false,
 ) {
     interface Listener {
         fun onOpen()
         fun onText(text: String)
         fun onClosed(reason: String)
+        /** Binary messages (media relay). The array is not reused. */
+        fun onBinary(data: ByteArray) {}
     }
 
     private val rnd = SecureRandom()
@@ -37,9 +43,10 @@ class WsClient(
     fun connect() {
         thread(name = "ws-reader") {
             try {
-                val s = Socket()
-                s.tcpNoDelay = true
-                s.connect(InetSocketAddress(host, port), 8000)
+                val plain = Socket()
+                plain.tcpNoDelay = true
+                plain.connect(InetSocketAddress(host, port), 8000)
+                val s = if (secure) tls(plain) else plain
                 s.soTimeout = 75_000
                 socket = s
                 val input = BufferedInputStream(s.getInputStream())
@@ -54,10 +61,21 @@ class WsClient(
         }
     }
 
+    /** TLS with the system's trusted certificates, checking that the certificate is for this host. */
+    private fun tls(plain: Socket): Socket {
+        val s = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(plain, host, port, true) as SSLSocket
+        s.sslParameters = s.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
+        s.startHandshake()
+        if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, s.session)) {
+            s.close(); throw IOException("certificate is not for $host")
+        }
+        return s
+    }
+
     private fun handshake(input: InputStream) {
         val keyBytes = ByteArray(16).also { rnd.nextBytes(it) }
         val key = Base64.encodeToString(keyBytes, Base64.NO_WRAP)
-        val req = "GET $path HTTP/1.1\r\nHost: $host:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+        val req = "GET $path HTTP/1.1\r\nHost: ${if (port == 443 || port == 80) host else "$host:$port"}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
             "Sec-WebSocket-Key: $key\r\nSec-WebSocket-Version: 13\r\n\r\n"
         out!!.write(req.toByteArray())
         out!!.flush()
@@ -108,7 +126,8 @@ class WsClient(
                 0x9 -> sendFrame(0xA, payload)
                 0xA -> Unit
                 0x8 -> { close(); listener.onClosed("server closed"); return }
-                0x1, 0x2, 0x0 -> {
+                0x2 -> if (fin) listener.onBinary(payload) // relay datagrams are never fragmented
+                0x1, 0x0 -> {
                     if (op != 0) msg = java.io.ByteArrayOutputStream()
                     msg?.write(payload)
                     if (fin) {
@@ -122,6 +141,10 @@ class WsClient(
 
     fun send(text: String): Boolean = try {
         sendFrame(0x1, text.toByteArray(Charsets.UTF_8)); true
+    } catch (_: IOException) { false }
+
+    fun sendBinary(data: ByteArray, len: Int = data.size): Boolean = try {
+        sendFrame(0x2, if (len == data.size) data else data.copyOf(len)); true
     } catch (_: IOException) { false }
 
     fun ping(): Boolean = try { sendFrame(0x9, ByteArray(0)); true } catch (_: IOException) { false }

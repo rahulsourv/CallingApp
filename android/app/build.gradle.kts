@@ -10,9 +10,12 @@ android {
         applicationId = "com.callingapp"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.6"
+        versionCode = 7
+        versionName = "0.7"
+        buildConfigField("String", "DEFAULT_SERVER", "\"${(project.findProperty("callingapp.server") as String?).orEmpty()}\"")
     }
+
+    buildFeatures { buildConfig = true }
 
     buildTypes {
         release {

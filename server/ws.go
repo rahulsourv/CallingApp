@@ -184,6 +184,7 @@ func (ws *WSConn) writeFrame(op byte, p []byte) error {
 	return err
 }
 
-func (ws *WSConn) WriteText(p []byte) error { return ws.writeFrame(opText, p) }
-func (ws *WSConn) Ping() error              { return ws.writeFrame(opPing, nil) }
-func (ws *WSConn) Close() error             { return ws.conn.Close() }
+func (ws *WSConn) WriteText(p []byte) error   { return ws.writeFrame(opText, p) }
+func (ws *WSConn) WriteBinary(p []byte) error { return ws.writeFrame(opBin, p) }
+func (ws *WSConn) Ping() error                { return ws.writeFrame(opPing, nil) }
+func (ws *WSConn) Close() error               { return ws.conn.Close() }

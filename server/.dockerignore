@@ -1,0 +1,5 @@
+*.exe
+*.exe~
+data.json*
+*_test.go
+Dockerfile

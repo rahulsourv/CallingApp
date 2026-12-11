@@ -40,6 +40,7 @@ class CallManager(private val app: App, private val repo: Repo) {
         var state = State.IDLE
         var relayPort = 0
         var relayToken = ""
+        var relayWs = false
         var peerData: JSONObject? = null
         var connectedAt = 0L
         var endReason = ""
@@ -268,6 +269,7 @@ class CallManager(private val app: App, private val repo: Repo) {
             nc.state = State.INCOMING
             nc.relayPort = o.optInt("relayPort")
             nc.relayToken = o.optString("relayToken")
+            nc.relayWs = o.optBoolean("relayWs")
             nc.peerData = data
             call = nc
             remoteVideoSize = null
@@ -281,7 +283,7 @@ class CallManager(private val app: App, private val repo: Repo) {
         }
         if (c == null || c.id != callId) return
         when (sub) {
-            "relay" -> { c.relayPort = o.optInt("relayPort"); c.relayToken = o.optString("relayToken") }
+            "relay" -> { c.relayPort = o.optInt("relayPort"); c.relayToken = o.optString("relayToken"); c.relayWs = o.optBoolean("relayWs") }
             "ringing" -> if (c.state == State.OUTGOING) { c.state = State.RINGING; changed() }
             "accept" -> if (c.outgoing && (c.state == State.OUTGOING || c.state == State.RINGING)) {
                 c.peerData = o.optJSONObject("data")
@@ -317,7 +319,17 @@ class CallManager(private val app: App, private val repo: Repo) {
             val arr = pd.optJSONArray("addrs") ?: JSONArray()
             for (i in 0 until arr.length()) if (peerPort > 0) add(InetSocketAddress(arr.getString(i), peerPort))
         }
-        val relay = if (c.relayPort > 0) InetSocketAddress(app.prefs.serverHost, c.relayPort) else null
+        val side = if (c.outgoing) 0 else 1
+        // UDP relay when the server has one; otherwise media goes through the server over WebSocket (Render).
+        val wsRelay = c.relayPort <= 0 && c.relayWs && c.relayToken.length == 16
+        val relay = when {
+            c.relayPort > 0 -> InetSocketAddress(app.prefs.serverHost, c.relayPort)
+            wsRelay -> {
+                t.useWsRelay(app.prefs.serverHost, app.prefs.serverPort, app.prefs.secure, "/relay?t=${c.relayToken}&s=$side")
+                t.wsRelayAddr
+            }
+            else -> null
+        }
         val enc = if (c.video) chooseEncoding(pd.optJSONObject("caps") ?: JSONObject()) else null
         currentEnc = enc
         val cam = probe.camera
@@ -328,10 +340,12 @@ class CallManager(private val app: App, private val repo: Repo) {
             receiveVideo = c.video,
             audio = true,
             speaker = c.video && speaker,
-            directCandidates = direct,
+            directCandidates = if (app.prefs.forceRelay) emptyList() else direct,
             relay = relay,
             relayToken = c.relayToken,
-            relaySide = if (c.outgoing) 0 else 1,
+            relaySide = side,
+            // Over TCP a queue builds up fast, so the relayed WebSocket stream stays modest.
+            relayMaxBitrate = if (wsRelay) 2_500_000 else 8_000_000,
         )
         speaker = plan.speaker
         val s = CallSession(app, t, plan, st, object : CallSession.Events {

@@ -97,7 +97,7 @@ class LoginActivity : Activity() {
         })
         val st = status(col)
 
-        val server = field("Server (host:port)", app.prefs.server).apply { visibility = View.GONE }
+        val server = field("Server (https://… or host:port)", app.prefs.server).apply { visibility = View.GONE }
         val serverLink = label("Server: ${app.prefs.server}", 13f, C.sub).apply {
             setPadding(0, dp(18), 0, dp(6))
             setOnClickListener { visibility = View.GONE; server.visibility = View.VISIBLE }

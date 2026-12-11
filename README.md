@@ -25,12 +25,42 @@ go build -o callingapp-server.exe .
 |---|---|
 | `-addr` | HTTP and WebSocket port (default `:8080`) |
 | `-relay` | UDP relay port for calls that can't connect directly (default `7001`) |
-| `-data` | where users, chats and sessions are stored |
+| `-data` | JSON file for users, chats and sessions when no MongoDB is set |
+| `-mongo <uri>` | store everything in MongoDB instead (or env `MONGODB_URI`) |
 | `-firebase-project <id>` | turns on real SMS sign-in with Firebase Phone Auth |
 | `-dev-otp` | **testing only**: sign-in codes are printed in the server log instead of sent by SMS |
 
 On Windows allow `callingapp-server.exe` through the firewall (private networks) so phones on
-the same Wi-Fi can reach it. The app's sign-in screen has a "Server" link to set `host:port`.
+the same Wi-Fi can reach it. The app's sign-in screen has a "Server" link to set `host:port`
+(or `https://…` for a hosted server).
+
+Every setting can also come from the environment: `PORT`, `MONGODB_URI`, `MONGODB_DB`,
+`RELAY_UDP_PORT` (`0` = no UDP relay) and `FIREBASE_PROJECT`.
+
+## Host it on Render + MongoDB Atlas (free)
+
+1. **MongoDB Atlas:** create a free cluster at mongodb.com/atlas. Under *Database Access* add a
+   user with a strong password. Under *Network Access* allow `0.0.0.0/0` (Render's free plan has no
+   fixed IP). Copy the connection string (*Connect → Drivers*), something like
+   `mongodb+srv://USER:PASSWORD@cluster0.xxxxx.mongodb.net/`.
+2. **Render:** *New → Blueprint*, pick this GitHub repo. Render reads `render.yaml` and asks for
+   `MONGODB_URI`: paste the Atlas string there (never commit it to git).
+3. When the deploy is live, open `https://<your-service>.onrender.com/health`; it should say `ok`.
+4. **App:** on the sign-in screen tap the Server link and enter `https://<your-service>.onrender.com`,
+   or build it in: set `callingapp.server=https://<your-service>.onrender.com` in
+   `android/gradle.properties` and rebuild.
+
+What to know about Render's free plan:
+
+- **No UDP.** Calls first try to connect phone-to-phone (best quality, works on the same Wi-Fi and
+  on many home networks). When that fails, media goes through the server over a secure WebSocket,
+  capped at 2.5 Mbps, so quality and delay are worse than direct. A VPS with UDP is the upgrade path.
+- **It sleeps after 15 minutes without traffic.** The first request after that takes about a
+  minute, so the app shows "connecting" for a while.
+- **Bandwidth:** relayed video counts against the free plan's outbound allowance (about
+  2 GB per hour of relayed video call, both directions together).
+- Phone sign-in on the hosted server needs Firebase (`FIREBASE_PROJECT`); without it use email sign-in.
+  Never turn on `-dev-otp` on a public server.
 
 ## Build the app
 

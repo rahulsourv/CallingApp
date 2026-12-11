@@ -1,0 +1,20 @@
+# Render Blueprint: New > Blueprint in the Render dashboard, pick this repo.
+# Render asks for MONGODB_URI (the MongoDB Atlas connection string) when you create it.
+services:
+  - type: web
+    name: callingapp
+    runtime: docker
+    plan: free
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: ./server
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - server/**
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: callingapp
+      - key: RELAY_UDP_PORT
+        value: "0"

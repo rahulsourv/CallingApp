@@ -48,7 +48,7 @@ class Api(private val prefs: Prefs) {
     private fun post(path: String, body: JSONObject) = request("POST", path, body)
 
     private fun request(method: String, path: String, body: JSONObject?): JSONObject {
-        val c = URL("http://${prefs.server}$path").openConnection() as HttpURLConnection
+        val c = URL("${prefs.httpBase}$path").openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
             c.connectTimeout = 8000

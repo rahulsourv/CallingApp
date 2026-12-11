@@ -8,6 +8,8 @@ import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
+import com.callingapp.data.WsClient
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport
@@ -48,6 +50,41 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
 
     @Volatile private var started = false
 
+    // ---------------------------------------------------------------- relay over WebSocket
+    // For servers that can't do UDP (Render): datagrams to [wsRelayAddr] travel as WebSocket messages.
+    // Received ones are queued and handled on the receive thread like any datagram.
+
+    val wsRelayAddr: InetSocketAddress = InetSocketAddress.createUnresolved("ws-relay", 1)
+    @Volatile private var wsRelay: WsClient? = null
+    private val wsIn = ConcurrentLinkedQueue<ByteArray>()
+
+    fun useWsRelay(host: String, port: Int, secure: Boolean, path: String) {
+        if (wsRelay != null) return
+        connectWsRelay(host, port, secure, path)
+    }
+
+    private fun connectWsRelay(host: String, port: Int, secure: Boolean, path: String) {
+        val ws = WsClient(host, port, path, object : WsClient.Listener {
+            override fun onOpen() { Log.i(TAG, "WebSocket relay connected") }
+            override fun onText(text: String) = Unit
+            override fun onBinary(data: ByteArray) { if (wsIn.size < 4096) wsIn.add(data) }
+            override fun onClosed(reason: String) {
+                Log.w(TAG, "WebSocket relay closed: $reason")
+                if (running) thread(name = "ws-relay-retry") {
+                    Thread.sleep(1000)
+                    if (running) connectWsRelay(host, port, secure, path)
+                }
+            }
+        }, secure)
+        wsRelay = ws
+        ws.connect()
+    }
+
+    /** Sends one datagram, over UDP or the WebSocket relay. */
+    private fun out(p: ByteArray, len: Int, dst: InetSocketAddress): Boolean =
+        if (dst === wsRelayAddr) wsRelay?.sendBinary(p, len) == true
+        else try { socket.send(DatagramPacket(p, len, dst)); true } catch (_: IOException) { false }
+
     fun start() {
         if (started) return
         started = true
@@ -66,6 +103,7 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
     fun close() {
         if (!running && socket.isClosed) return
         running = false
+        wsRelay?.close(); wsRelay = null
         socket.close()
         rx?.join(500); tx?.join(500)
     }
@@ -127,13 +165,13 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
 
     /** Send straight to a given address (connectivity probes, relay binding). */
     fun sendTo(addr: InetSocketAddress, p: ByteArray, len: Int = p.size) {
-        try { socket.send(DatagramPacket(p, len, addr)) } catch (_: IOException) { stats.sendErrors.incrementAndGet() }
+        if (!out(p, len, addr)) stats.sendErrors.incrementAndGet()
     }
 
     /** Small control packets bypass the pacer. */
     fun sendControl(p: ByteArray, len: Int = p.size) {
         val dst = peer ?: return
-        try { socket.send(DatagramPacket(p, len, dst)) } catch (_: IOException) { stats.sendErrors.incrementAndGet() }
+        if (!out(p, len, dst)) stats.sendErrors.incrementAndGet()
     }
 
     // ---------------------------------------------------------------- threads
@@ -146,11 +184,10 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
             val dst = peer ?: continue
             var now = System.nanoTime()
             if (next > now) { LockSupport.parkNanos(next - now); now = System.nanoTime() }
-            try {
-                socket.send(DatagramPacket(p, p.size, dst))
+            if (out(p, p.size, dst)) {
                 stats.sentBytes.addAndGet(p.size.toLong())
                 stats.sentPackets.incrementAndGet()
-            } catch (e: IOException) {
+            } else {
                 if (!running) break
                 stats.sendErrors.incrementAndGet()
             }
@@ -165,23 +202,14 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
         val dp = DatagramPacket(buf, buf.size)
         var lastTick = 0L
         while (running) {
+            while (true) {
+                val p = wsIn.poll() ?: break
+                deliver(p, p.size, wsRelayAddr)
+            }
             try {
                 dp.setLength(buf.size)
                 socket.receive(dp)
-                val len = dp.length
-                if (len >= 2) {
-                    val t = buf[0]
-                    val media = t == Proto.T_VIDEO || t == Proto.T_CONFIG
-                    if (media && simulatedLoss > 0 && Random.nextDouble() < simulatedLoss) {
-                        stats.simDropped.incrementAndGet()
-                    } else {
-                        if (media) {
-                            stats.recvMediaBytes.addAndGet(len.toLong())
-                            stats.recvMediaPackets.incrementAndGet()
-                        }
-                        listener?.onPacket(buf, len, dp.socketAddress as InetSocketAddress)
-                    }
-                }
+                deliver(buf, dp.length, dp.socketAddress as InetSocketAddress)
             } catch (_: SocketTimeoutException) {
             } catch (e: IOException) {
                 if (!running) break
@@ -193,6 +221,21 @@ class Transport(private val bindPort: Int, private val stats: Stats) {
                 listener?.onTick(now)
             }
         }
+    }
+
+    private fun deliver(buf: ByteArray, len: Int, from: InetSocketAddress) {
+        if (len < 2 && !(len == 1 && buf[0] == Proto.RELAY_BOUND)) return // the relay's "bound" reply is 1 byte
+        val t = buf[0]
+        val media = t == Proto.T_VIDEO || t == Proto.T_CONFIG
+        if (media && simulatedLoss > 0 && Random.nextDouble() < simulatedLoss) {
+            stats.simDropped.incrementAndGet()
+            return
+        }
+        if (media) {
+            stats.recvMediaBytes.addAndGet(len.toLong())
+            stats.recvMediaPackets.incrementAndGet()
+        }
+        listener?.onPacket(buf, len, from)
     }
 
     companion object {

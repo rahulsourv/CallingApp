@@ -1,6 +1,7 @@
 package main
 
-// In-memory store persisted to a JSON snapshot. Good for v1; swap for PostgreSQL later.
+// In-memory store. Everything is served from memory; changes are saved every second either to a JSON
+// snapshot (local development) or to MongoDB (hosting, e.g. Render, whose disk is wiped on every deploy).
 
 import (
 	"crypto/pbkdf2"
@@ -19,10 +20,10 @@ import (
 )
 
 type User struct {
-	ID          int64  `json:"id"`
+	ID          int64  `json:"id" bson:"_id"`
 	Username    string `json:"username"`
 	DisplayName string `json:"displayName"`
-	Phone       string `json:"phone,omitempty"`
+	Phone       string `json:"phone,omitempty" bson:",omitempty"`
 	Salt        string `json:"salt,omitempty"`
 	Hash        string `json:"hash,omitempty"`
 	Created     int64  `json:"created"`
@@ -44,7 +45,7 @@ func (u *User) Public() PublicUser {
 }
 
 type Conv struct {
-	ID        int64   `json:"id"`
+	ID        int64   `json:"id" bson:"_id"`
 	Kind      string  `json:"kind"` // "dm" | "group"
 	Name      string  `json:"name"`
 	Members   []int64 `json:"members"`
@@ -71,13 +72,13 @@ type Receipt struct {
 
 // Event is the unit of sync: every client keeps the last event id it has seen.
 type Event struct {
-	ID      int64    `json:"id"`
+	ID      int64    `json:"id" bson:"_id"`
 	Kind    string   `json:"kind"` // "msg" | "receipt" | "conv"
 	To      []int64  `json:"to"`
 	TS      int64    `json:"ts"`
-	Msg     *Message `json:"msg,omitempty"`
-	Receipt *Receipt `json:"receipt,omitempty"`
-	Conv    *Conv    `json:"conv,omitempty"`
+	Msg     *Message `json:"msg,omitempty" bson:",omitempty"`
+	Receipt *Receipt `json:"receipt,omitempty" bson:",omitempty"`
+	Conv    *Conv    `json:"conv,omitempty" bson:",omitempty"`
 }
 
 type snapshot struct {
@@ -85,7 +86,27 @@ type snapshot struct {
 	Users  []*User          `json:"users"`
 	Convs  []*Conv          `json:"convs"`
 	Events []*Event         `json:"events"`
-	Tokens map[string]int64 `json:"tokens"`
+	Tokens map[string]int64 `json:"tokens,omitempty"`      // old files: raw tokens
+	Hashes map[string]int64 `json:"tokenHashes,omitempty"` // sha256(token) -> user id
+}
+
+// Only a hash of each session token is kept, so a leaked database or file can't be used to sign in.
+func tokenHash(tok string) string {
+	h := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(h[:])
+}
+
+// changes since the last save (what MongoDB needs to write).
+type delta struct {
+	NextID int64
+	Users  []User
+	Convs  []Conv
+	Events []*Event
+	Tokens map[string]int64
+}
+
+func (d *delta) empty() bool {
+	return len(d.Users) == 0 && len(d.Convs) == 0 && len(d.Events) == 0 && len(d.Tokens) == 0
 }
 
 type Store struct {
@@ -97,20 +118,38 @@ type Store struct {
 	byPhone  map[string]*User
 	convs    map[int64]*Conv
 	events   []*Event
-	tokens   map[string]int64
+	tokens   map[string]int64 // tokenHash -> user id
 	clientID map[string]int64 // "user:clientId" -> message id (dedupe resends)
 	dirty    bool
+
+	db         *MongoStore
+	dirtyUsers map[int64]bool
+	dirtyConvs map[int64]bool
+	newTokens  map[string]int64
+	savedEvent int // events[:savedEvent] are in the database
 }
 
-func NewStore(path string) *Store {
+// NewStore loads from MongoDB when db is set, otherwise from the JSON file at path.
+func NewStore(path string, db *MongoStore) *Store {
 	s := &Store{path: path, nextID: 1, users: map[int64]*User{}, byName: map[string]*User{}, byPhone: map[string]*User{},
-		convs: map[int64]*Conv{}, tokens: map[string]int64{}, clientID: map[string]int64{}}
-	if b, err := os.ReadFile(path); err == nil {
-		var snap snapshot
-		if err := json.Unmarshal(b, &snap); err != nil {
+		convs: map[int64]*Conv{}, tokens: map[string]int64{}, clientID: map[string]int64{},
+		db: db, dirtyUsers: map[int64]bool{}, dirtyConvs: map[int64]bool{}, newTokens: map[string]int64{}}
+	var snap *snapshot
+	if db != nil {
+		var err error
+		if snap, err = db.Load(); err != nil {
+			log.Fatalf("MongoDB load: %v", err)
+		}
+	} else if b, err := os.ReadFile(path); err == nil {
+		snap = &snapshot{}
+		if err := json.Unmarshal(b, snap); err != nil {
 			log.Fatalf("corrupt %s: %v", path, err)
 		}
-		s.nextID = snap.NextID
+	}
+	if snap != nil {
+		if snap.NextID > 0 {
+			s.nextID = snap.NextID
+		}
 		for _, u := range snap.Users {
 			s.users[u.ID] = u
 			s.byName[strings.ToLower(u.Username)] = u
@@ -127,9 +166,14 @@ func NewStore(path string) *Store {
 				s.clientID[key(e.Msg.From, e.Msg.ClientID)] = e.Msg.ID
 			}
 		}
-		if snap.Tokens != nil {
-			s.tokens = snap.Tokens
+		for tok, id := range snap.Tokens {
+			s.tokens[tokenHash(tok)] = id
+			s.dirty = true // rewrite the file without raw tokens
 		}
+		for h, id := range snap.Hashes {
+			s.tokens[h] = id
+		}
+		s.savedEvent = len(s.events)
 		log.Printf("loaded %d users, %d conversations, %d events", len(s.users), len(s.convs), len(s.events))
 	}
 	go s.flushLoop()
@@ -140,12 +184,16 @@ func key(user int64, clientID string) string { return itoa(user) + ":" + clientI
 
 func (s *Store) flushLoop() {
 	for range time.Tick(time.Second) {
+		if s.db != nil {
+			s.flushDB()
+			continue
+		}
 		s.mu.Lock()
 		if !s.dirty {
 			s.mu.Unlock()
 			continue
 		}
-		snap := snapshot{NextID: s.nextID, Events: s.events, Tokens: s.tokens}
+		snap := snapshot{NextID: s.nextID, Events: s.events, Hashes: s.tokens}
 		for _, u := range s.users {
 			snap.Users = append(snap.Users, u)
 		}
@@ -163,6 +211,37 @@ func (s *Store) flushLoop() {
 		}
 	}
 }
+
+// flushDB hands what changed to MongoDB. The MongoStore keeps anything it fails to write and retries.
+func (s *Store) flushDB() {
+	s.mu.Lock()
+	d := &delta{NextID: s.nextID, Tokens: s.newTokens}
+	for id := range s.dirtyUsers {
+		d.Users = append(d.Users, *s.users[id])
+	}
+	for id := range s.dirtyConvs {
+		d.Convs = append(d.Convs, *s.convs[id])
+	}
+	d.Events = append(d.Events, s.events[s.savedEvent:]...)
+	s.savedEvent = len(s.events)
+	s.dirtyUsers = map[int64]bool{}
+	s.dirtyConvs = map[int64]bool{}
+	s.newTokens = map[string]int64{}
+	s.dirty = false
+	s.mu.Unlock()
+	s.db.Save(d)
+}
+
+// setToken records a new session (caller holds s.mu).
+func (s *Store) setToken(tok string, id int64) {
+	h := tokenHash(tok)
+	s.tokens[h] = id
+	s.newTokens[h] = id
+	s.dirty = true
+}
+
+func (s *Store) touchUser(u *User) { s.dirtyUsers[u.ID] = true; s.dirty = true }
+func (s *Store) touchConv(c *Conv) { s.dirtyConvs[c.ID] = true; s.dirty = true }
 
 func (s *Store) newID() int64 { id := s.nextID; s.nextID++; return id }
 
@@ -193,9 +272,9 @@ func (s *Store) Register(username, display, password string) (*User, string, err
 	u := &User{ID: s.newID(), Username: username, DisplayName: display, Salt: salt, Hash: hash, Created: now()}
 	s.users[u.ID] = u
 	s.byName[lname] = u
+	s.touchUser(u)
 	tok := randHex(24)
-	s.tokens[tok] = u.ID
-	s.dirty = true
+	s.setToken(tok, u.ID)
 	return u, tok, nil
 }
 
@@ -213,15 +292,17 @@ func (s *Store) Login(username, password string) (*User, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tok := randHex(24)
-	s.tokens[tok] = u.ID
-	s.dirty = true
+	s.setToken(tok, u.ID)
 	return u, tok, nil
 }
 
 func (s *Store) UserByToken(tok string) *User {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id, ok := s.tokens[tok]; ok {
+	if tok == "" {
+		return nil
+	}
+	if id, ok := s.tokens[tokenHash(tok)]; ok {
 		return s.users[id]
 	}
 	return nil
@@ -289,6 +370,7 @@ func (s *Store) FindOrCreateDM(a, b int64) (*Conv, *Event) {
 	}
 	c := &Conv{ID: s.newID(), Kind: "dm", Members: []int64{a, b}, CreatedBy: a, Created: now()}
 	s.convs[c.ID] = c
+	s.touchConv(c)
 	return c, s.addEvent(&Event{Kind: "conv", To: c.Members, Conv: c})
 }
 
@@ -305,6 +387,7 @@ func (s *Store) CreateGroup(creator int64, name string, members []int64) (*Conv,
 	}
 	c := &Conv{ID: s.newID(), Kind: "group", Name: name, Members: list, CreatedBy: creator, Created: now()}
 	s.convs[c.ID] = c
+	s.touchConv(c)
 	return c, s.addEvent(&Event{Kind: "conv", To: c.Members, Conv: c})
 }
 
@@ -398,10 +481,10 @@ func (s *Store) PhoneLogin(phone string) (u *User, tok string, isNew bool) {
 		s.users[u.ID] = u
 		s.byPhone[phone] = u
 		s.byName[strings.ToLower(phone)] = u
+		s.touchUser(u)
 	}
 	tok = randHex(24)
-	s.tokens[tok] = u.ID
-	s.dirty = true
+	s.setToken(tok, u.ID)
 	return u, tok, isNew || u.DisplayName == ""
 }
 
@@ -411,7 +494,7 @@ func (s *Store) SetName(id int64, name string) *User {
 	u := s.users[id]
 	if u != nil {
 		u.DisplayName = name
-		s.dirty = true
+		s.touchUser(u)
 	}
 	return u
 }

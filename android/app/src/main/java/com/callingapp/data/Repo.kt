@@ -98,7 +98,7 @@ class Repo(val prefs: Prefs, val db: Db, private val notifier: (Msg) -> Unit) : 
         if (stopped || conn != Conn.OFFLINE) return
         conn = Conn.CONNECTING
         notify("conn")
-        ws = WsClient(prefs.serverHost, prefs.serverPort, "/ws?token=${prefs.token}", this).also { it.connect() }
+        ws = WsClient(prefs.serverHost, prefs.serverPort, "/ws?token=${prefs.token}", this, prefs.secure).also { it.connect() }
     }
 
     /** Reconnect right away (e.g. app came to foreground or network changed). */
