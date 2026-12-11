@@ -28,28 +28,41 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Colours: a dark, WhatsApp-like palette. */
+/** Colours: "Midnight": near-black base, graphite surfaces, steel-blue accent. */
 object C {
-    const val bg = 0xFF0B141A.toInt()
-    const val panel = 0xFF1F2C34.toInt()
-    const val header = 0xFF1F2C34.toInt()
-    const val accent = 0xFF00A884.toInt()
-    const val text = 0xFFE9EDEF.toInt()
-    const val sub = 0xFF8696A0.toInt()
-    const val bubbleOut = 0xFF005C4B.toInt()
-    const val bubbleIn = 0xFF1F2C34.toInt()
-    const val tickBlue = 0xFF53BDEB.toInt()
-    const val divider = 0xFF222D34.toInt()
-    const val danger = 0xFFF15C6D.toInt()
-    const val chip = 0xFF182229.toInt()
-    private val avatarColors = intArrayOf(0xFF6BCBEF.toInt(), 0xFFE542A3.toInt(), 0xFF91AB01.toInt(), 0xFFFFA97A.toInt(),
-        0xFF1F7AEC.toInt(), 0xFFDFB610.toInt(), 0xFF029D00.toInt(), 0xFF8B7ADD.toInt(), 0xFFFE7C7F.toInt(), 0xFF00A0B2.toInt())
+    const val bg = 0xFF060709.toInt()          // screen background
+    const val surface = 0xFF15181C.toInt()     // cards, search, input, incoming bubbles
+    const val surface2 = 0xFF22262C.toInt()    // round buttons, chips
+    const val stroke = 0x1FFFFFFF               // hairline around round buttons
+    const val panel = surface
+    const val header = bg
+    const val accent = 0xFF1F6E99.toInt()      // outgoing bubbles, primary buttons
+    const val accentHi = 0xFF4FA3D6.toInt()    // accent text/icons on dark
+    const val text = 0xFFF1F3F6.toInt()
+    const val sub = 0xFF8B929C.toInt()
+    const val bubbleOut = accent
+    const val bubbleIn = 0xFF1C1F24.toInt()
+    const val tickBlue = 0xFF9FD8FF.toInt()
+    const val divider = 0xFF1A1D21.toInt()
+    const val danger = 0xFFD62F45.toInt()
+    const val ok = 0xFF3DBE7A.toInt()
+    const val chip = surface2
+    private val avatarColors = intArrayOf(0xFF3E7CB1.toInt(), 0xFF8E5BC4.toInt(), 0xFF3C9D8F.toInt(), 0xFFC97B4A.toInt(),
+        0xFF5068C9.toInt(), 0xFFB5874A.toInt(), 0xFF4C9A5B.toInt(), 0xFF9A5E8C.toInt(), 0xFFC25A62.toInt(), 0xFF2F8FA8.toInt())
     fun avatar(id: Long) = avatarColors[(id % avatarColors.size).toInt().let { if (it < 0) -it else it }]
 }
 
 fun Context.dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
 fun rounded(color: Int, radius: Float) = GradientDrawable().apply { setColor(color); cornerRadius = radius }
+
+/** Bubble: big radius everywhere except the corner that points at the sender. */
+fun bubbleShape(color: Int, mine: Boolean, r: Float, tail: Float) = GradientDrawable().apply {
+    setColor(color)
+    cornerRadii = if (mine) floatArrayOf(r, r, r, r, tail, tail, r, r) else floatArrayOf(r, r, r, r, r, r, tail, tail)
+}
+
+fun ringCircle(fill: Int, ring: Int, width: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill); setStroke(width, ring) }
 
 fun circle(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
 
@@ -99,6 +112,30 @@ fun Context.iconButton(res: Int, tint: Int = C.text, sizeDp: Int = 24, onClick: 
     setOnClickListener { onClick() }
 }
 
+/** Filled round button with a hairline ring (header actions, call controls). */
+fun Context.roundButton(res: Int, sizeDp: Int = 44, fill: Int = C.surface2, tint: Int = C.text, iconDp: Int = 20, onClick: () -> Unit) =
+    android.widget.FrameLayout(this).apply {
+        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), ringCircle(fill, C.stroke, dp(1)), null)
+        addView(icon(res, tint, iconDp), android.widget.FrameLayout.LayoutParams(dp(iconDp), dp(iconDp), Gravity.CENTER))
+        layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
+        setOnClickListener { onClick() }
+    }
+
+/** Filter chip ("All", "Unread", …). */
+fun Context.chip(text: String, selected: Boolean, onClick: () -> Unit) = label(text, 14f, if (selected) android.graphics.Color.WHITE else C.text).apply {
+    setPadding(dp(16), dp(7), dp(16), dp(7))
+    background = ripple(rounded(if (selected) C.accent else C.surface2, dp(18).toFloat()))
+    setOnClickListener { onClick() }
+}
+
+/** Unread counter bubble. */
+fun Context.badge(n: Int) = label(if (n > 99) "99+" else n.toString(), 12f, android.graphics.Color.WHITE, bold = true).apply {
+    gravity = Gravity.CENTER
+    minWidth = dp(22); minHeight = dp(22)
+    setPadding(dp(6), 0, dp(6), 0)
+    background = rounded(C.accent, dp(11).toFloat())
+}
+
 /** Inline icon for text (message ticks, call log arrows). */
 fun Context.iconSpan(res: Int, tint: Int, sizePx: Int): CharSequence {
     val d = getDrawable(res)!!.mutate()
@@ -107,11 +144,15 @@ fun Context.iconSpan(res: Int, tint: Int, sizePx: Int): CharSequence {
     return SpannableString(" ").apply { setSpan(ImageSpan(d, ImageSpan.ALIGN_BASELINE), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
 }
 
-fun Context.ticks(status: Int, sizePx: Int): CharSequence = when (status) {
-    MsgStatus.PENDING -> iconSpan(R.drawable.ic_clock, C.sub, sizePx)
-    MsgStatus.SENT -> iconSpan(R.drawable.ic_check, C.sub, sizePx)
-    MsgStatus.DELIVERED -> iconSpan(R.drawable.ic_done_all, C.sub, sizePx)
-    else -> iconSpan(R.drawable.ic_done_all, C.tickBlue, sizePx)
+/** Message status ticks. onAccent: drawn on a blue (outgoing) bubble. */
+fun Context.ticks(status: Int, sizePx: Int, onAccent: Boolean = false): CharSequence {
+    val dim = if (onAccent) 0x99FFFFFF.toInt() else C.sub
+    return when (status) {
+        MsgStatus.PENDING -> iconSpan(R.drawable.ic_clock, dim, sizePx)
+        MsgStatus.SENT -> iconSpan(R.drawable.ic_check, dim, sizePx)
+        MsgStatus.DELIVERED -> iconSpan(R.drawable.ic_done_all, dim, sizePx)
+        else -> iconSpan(R.drawable.ic_done_all, if (onAccent) C.tickBlue else C.accentHi, sizePx)
+    }
 }
 
 fun Context.pillButton(text: String, color: Int = C.accent, onClick: () -> Unit) = label(text, 15f, Color.WHITE, bold = true).apply {
@@ -128,25 +169,31 @@ fun Context.field(hint: String, value: String = "", type: Int = android.text.Inp
     setTextColor(C.text)
     setHintTextColor(C.sub)
     setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-    background = rounded(C.panel, dp(10).toFloat())
-    setPadding(dp(14), dp(12), dp(14), dp(12))
+    background = rounded(C.surface, dp(16).toFloat())
+    setPadding(dp(16), dp(14), dp(16), dp(14))
     isSingleLine = true
 }
 
-/** Header bar like WhatsApp's. */
+/** Header: round back button, avatar, title + subtitle. Add round action buttons to the returned bar. */
 fun Activity.headerBar(title: String, subtitle: String? = null, back: Boolean = false, avatarFor: Pair<String, Long>? = null): Triple<LinearLayout, TextView, TextView> {
-    val bar = hbox().apply { setBackgroundColor(C.header); setPadding(dp(4), dp(6), dp(4), dp(6)); minimumHeight = dp(60) }
-    if (back) bar.addView(iconButton(R.drawable.ic_back) { finish() })
-    else bar.addView(View(this), lp(dp(12), 1))
+    val bar = hbox().apply { setBackgroundColor(C.header); setPadding(dp(14), dp(8), dp(14), dp(8)); minimumHeight = dp(64) }
+    if (back) bar.addView(roundButton(R.drawable.ic_back) { finish() }.also { (it.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(10) })
+    else bar.addView(View(this), lp(dp(4), 1))
     if (avatarFor != null) {
-        bar.addView(avatar(avatarFor.first, avatarFor.second, 38).also { (it.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(10) })
+        bar.addView(avatar(avatarFor.first, avatarFor.second, 42).also { (it.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(12) })
     }
     val titles = vbox()
-    val t = label(title, 19f, bold = true, lines = 1)
+    val t = label(title, 18f, bold = true, lines = 1)
     val s = label(subtitle ?: "", 13f, C.sub, lines = 1).apply { visibility = if (subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE }
     titles.addView(t); titles.addView(s)
     bar.addView(titles, lp(0, WRAP, 1f))
     return Triple(bar, t, s)
+}
+
+/** Gap between round header buttons. */
+fun LinearLayout.addAction(v: View) {
+    (v.layoutParams as? LinearLayout.LayoutParams)?.leftMargin = context.let { (it.resources.displayMetrics.density * 8).toInt() }
+    addView(v)
 }
 
 fun TextView.setSub(s: String?) {

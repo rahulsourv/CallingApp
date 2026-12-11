@@ -75,6 +75,6 @@ class Prefs(ctx: Context) {
         /** The emulator reaches the host PC at 10.0.2.2. */
         fun isEmulator() = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("ranchu") ||
             Build.MODEL.contains("sdk_gphone") || Build.PRODUCT.contains("sdk")
-        fun defaultServer() = if (isEmulator()) "10.0.2.2:8080" else "192.168.0.100:8080"
+        fun defaultServer() = if (isEmulator()) "10.0.2.2:8080" else "192.168.0.193:8080"
     }
 }

@@ -39,7 +39,8 @@ class CallActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var waiting: LinearLayout
     private lateinit var waitingStatus: TextView
-    private lateinit var topBar: LinearLayout
+    private lateinit var topBar: FrameLayout
+    private var statsBtn: FrameLayout? = null
     private lateinit var topStatus: TextView
     private lateinit var controls: LinearLayout
     private lateinit var statsView: TextView
@@ -94,17 +95,24 @@ class CallActivity : Activity() {
         root.addView(waiting, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER).apply { bottomMargin = dp(120) })
 
         // Top bar over video: name + timer/path.
-        topBar = vbox().apply {
-            setPadding(dp(20), dp(14), dp(20), dp(36))
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xAA000000.toInt(), 0))
+        // Top bar over video: minimise · name + timer/path · stats.
+        topBar = FrameLayout(this).apply {
+            setPadding(dp(16), dp(10), dp(16), dp(40))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99000000.toInt(), 0))
         }
-        topBar.addView(label(name, 22f, Color.WHITE, bold = true, lines = 1).apply { setShadowLayer(6f, 0f, 1f, Color.BLACK) })
-        topStatus = label("", 14f, 0xFFE0E0E0.toInt()).apply { setShadowLayer(6f, 0f, 1f, Color.BLACK) }
-        topBar.addView(topStatus)
+        topBar.addView(roundButton(R.drawable.ic_back, CTRL, size = 44) { onBackPressedCompat() },
+            FrameLayout.LayoutParams(dp(44), dp(44), Gravity.START or Gravity.TOP))
+        val titles = vbox().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        titles.addView(label(name, 17f, Color.WHITE, bold = true, lines = 1).apply { setShadowLayer(6f, 0f, 1f, Color.BLACK) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topStatus = label("", 13f, 0xFFD5DAE0.toInt()).apply { setShadowLayer(6f, 0f, 1f, Color.BLACK) }
+        titles.addView(topStatus, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(2) })
+        topBar.addView(titles, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = dp(2) })
+        statsBtn = roundButton(R.drawable.ic_stats, CTRL, size = 44) { toggleStats() }
+        topBar.addView(statsBtn, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.TOP))
         root.addView(topBar, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
 
         shareBanner = label("$name is sharing their screen", 13.5f, Color.WHITE).apply {
-            background = rounded(0xCC1F2C34.toInt(), dp(16).toFloat())
+            background = rounded(0xCC15181C.toInt(), dp(16).toFloat())
             setPadding(dp(14), dp(7), dp(14), dp(7))
             visibility = View.GONE
         }
@@ -116,9 +124,12 @@ class CallActivity : Activity() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
             visibility = View.GONE
         }
-        root.addView(statsView, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply { setMargins(dp(10), dp(84), dp(10), 0) })
+        root.addView(statsView, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply { setMargins(dp(12), dp(76), dp(12), 0) })
 
-        controls = vbox().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(16), dp(12), dp(16), dp(24)) }
+        controls = vbox().apply {
+            gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(16), dp(40), dp(16), dp(28))
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0x8C000000.toInt(), 0))
+        }
         root.addView(controls, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
         root.setOnClickListener { onVideoTap() }
@@ -146,7 +157,7 @@ class CallActivity : Activity() {
         val lw = rec?.width ?: 1280
         val lh = rec?.height ?: 720
         val tile = FrameLayout(this).apply {
-            background = rounded(0xFF2A3942.toInt(), dp(14).toFloat())
+            background = rounded(0xFF22262C.toInt(), dp(18).toFloat())
             setPadding(dp(2), dp(2), dp(2), dp(2))
             elevation = dp(8).toFloat()
         }
@@ -156,8 +167,8 @@ class CallActivity : Activity() {
         tile.addView(FrameLayout(this).apply { clipChildren = true; addView(lf, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER)) })
         val overlay = vbox().apply {
             gravity = Gravity.CENTER
-            setBackgroundColor(0xFF1F2C34.toInt())
-            addView(icon(R.drawable.ic_screen_share, C.accent, 30))
+            setBackgroundColor(0xFF15181C.toInt())
+            addView(icon(R.drawable.ic_screen_share, C.accentHi, 30))
             addView(label("You're sharing\nyour screen", 11.5f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(dp(4), dp(6), dp(4), 0) })
             visibility = View.GONE
         }
@@ -222,7 +233,7 @@ class CallActivity : Activity() {
     // ------------------------------------------------------------------ controls
 
     private fun roundButton(res: Int, bg: Int, tint: Int = Color.WHITE, size: Int = 56, onClick: () -> Unit) = FrameLayout(this).apply {
-        background = ripple(circle(bg))
+        background = ripple(ringCircle(bg, 0x26FFFFFF, dp(1)))
         addView(ImageView(this@CallActivity).apply {
             setImageResource(res)
             imageTintList = android.content.res.ColorStateList.valueOf(tint)
@@ -243,29 +254,26 @@ class CallActivity : Activity() {
         when (c.state) {
             State.INCOMING -> {
                 val row = hbox().apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(24)) }
-                row.addView(labeled(roundButton(R.drawable.ic_call_end, C.danger, size = 72) { calls.decline() }, "Decline", 72))
+                row.addView(labeled(roundButton(R.drawable.ic_close, C.danger, size = 72) { calls.decline() }, "Decline", 72))
                 row.addView(View(this), lp(dp(96), 1))
-                row.addView(labeled(roundButton(if (c.video) R.drawable.ic_videocam else R.drawable.ic_call, C.accent, size = 72) { calls.accept() }, "Accept", 72))
+                row.addView(labeled(roundButton(if (c.video) R.drawable.ic_videocam else R.drawable.ic_call, C.ok, size = 72) { calls.accept() }, "Accept", 72))
                 controls.addView(row)
             }
             State.ENDED -> Unit
             else -> {
-                val bar = hbox().apply {
-                    gravity = Gravity.CENTER
-                    background = rounded(0xE61F2C34.toInt(), dp(38).toFloat())
-                    setPadding(dp(10), dp(10), dp(10), dp(10))
-                }
-                fun add(v: View) = bar.addView(v, LinearLayout.LayoutParams(dp(56), dp(56)).apply { setMargins(dp(5), 0, dp(5), 0) })
-                add(roundButton(if (calls.muted) R.drawable.ic_mic_off else R.drawable.ic_mic,
-                    if (calls.muted) Color.WHITE else 0x33FFFFFF, if (calls.muted) Color.BLACK else Color.WHITE) { calls.toggleMute() })
+                // Discord-style row of round buttons: grey glass when off, white when on, red to hang up.
+                val bar = hbox().apply { gravity = Gravity.CENTER }
+                fun add(v: View) = bar.addView(v, LinearLayout.LayoutParams(dp(58), dp(58)).apply { setMargins(dp(6), 0, dp(6), 0) })
+                fun toggle(on: Boolean) = if (on) Color.WHITE else CTRL
+                fun tint(on: Boolean) = if (on) 0xFF15181C.toInt() else Color.WHITE
                 add(roundButton(if (calls.speaker) R.drawable.ic_volume_up else R.drawable.ic_volume_down,
-                    if (calls.speaker) Color.WHITE else 0x33FFFFFF, if (calls.speaker) Color.BLACK else Color.WHITE) { calls.toggleSpeaker() })
+                    toggle(calls.speaker), tint(calls.speaker)) { calls.toggleSpeaker() })
                 if (c.video && c.state == State.ACTIVE) {
-                    add(roundButton(R.drawable.ic_screen_share, if (calls.sharing) C.accent else 0x33FFFFFF) { toggleShare() })
+                    add(roundButton(R.drawable.ic_screen_share, if (calls.sharing) C.accent else CTRL) { toggleShare() })
                 }
-                if (c.state == State.ACTIVE) add(roundButton(R.drawable.ic_stats, if (showStats) Color.WHITE else 0x33FFFFFF,
-                    if (showStats) Color.BLACK else Color.WHITE) { toggleStats() })
-                add(roundButton(R.drawable.ic_call_end, C.danger) { calls.hangup() })
+                add(roundButton(if (calls.muted) R.drawable.ic_mic_off else R.drawable.ic_mic,
+                    toggle(calls.muted), tint(calls.muted)) { calls.toggleMute() })
+                add(roundButton(R.drawable.ic_close, C.danger) { calls.hangup() })
                 controls.addView(bar, LinearLayout.LayoutParams(WRAP, WRAP))
             }
         }
@@ -296,7 +304,10 @@ class CallActivity : Activity() {
     private fun toggleStats() {
         showStats = !showStats
         statsView.visibility = if (showStats && controlsVisible) View.VISIBLE else View.GONE
-        buildControls()
+        statsBtn?.let { b ->
+            b.background = ripple(ringCircle(if (showStats) Color.WHITE else CTRL, 0x26FFFFFF, dp(1)))
+            (b.getChildAt(0) as ImageView).imageTintList = android.content.res.ColorStateList.valueOf(if (showStats) 0xFF15181C.toInt() else Color.WHITE)
+        }
         renderStatus()
         bumpAutoHide()
     }
@@ -414,5 +425,11 @@ class CallActivity : Activity() {
         }
     }
 
-    companion object { private const val REQ_SHARE = 42 }
+    @Suppress("DEPRECATION")
+    private fun onBackPressedCompat() = onBackPressed()
+
+    companion object {
+        private const val REQ_SHARE = 42
+        private const val CTRL = 0x73343A42 // translucent graphite for control buttons over video
+    }
 }

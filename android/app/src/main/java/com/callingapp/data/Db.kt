@@ -113,6 +113,9 @@ class Db(ctx: Context) : SQLiteOpenHelper(ctx, "callingapp.db", null, 1) {
     fun messages(conv: Long, limit: Int = 500): List<Msg> =
         query("WHERE conv = ? ORDER BY ts DESC, local_id DESC LIMIT $limit", arrayOf(conv.toString())).reversed()
 
+    /** Call log across all chats, newest first. */
+    fun calls(limit: Int = 200): List<Msg> = query("WHERE kind = 'call' ORDER BY ts DESC LIMIT $limit", emptyArray())
+
     private fun query(where: String, args: Array<String>): List<Msg> =
         readableDatabase.rawQuery("SELECT local_id, id, conv, sender, client_id, kind, text, ts, status FROM messages $where", args).use { c ->
             buildList { while (c.moveToNext()) add(row(c)) }

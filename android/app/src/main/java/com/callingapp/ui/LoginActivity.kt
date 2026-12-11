@@ -59,7 +59,7 @@ class LoginActivity : Activity() {
         applyInsets(root)
         setContentView(root)
         when {
-            app.repo.needsProfile -> showName()
+            app.repo.needsProfile || intent.getBooleanExtra("editName", false) -> showName()
             app.repo.loggedIn -> goHome()
             else -> showPhone()
         }
@@ -155,7 +155,7 @@ class LoginActivity : Activity() {
         val tick = object : Runnable {
             override fun run() {
                 if (left > 0) { resend.setTextColor(C.sub); resend.text = "Resend code in 0:%02d".format(left); left--; ui.postDelayed(this, 1000) }
-                else { resend.setTextColor(C.accent); resend.text = "Resend code" }
+                else { resend.setTextColor(C.accentHi); resend.text = "Resend code" }
             }
         }
         ui.post(tick)
