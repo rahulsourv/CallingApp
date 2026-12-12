@@ -64,7 +64,7 @@ class ChatActivity : Activity() {
         conv = app.db.conv(repo.me, convId)
         val c = conv ?: run { finish(); return }
 
-        val col = android.widget.FrameLayout(this).apply { background = WallpaperDrawable(this@ChatActivity, com.callingapp.R.drawable.bg_chat_doodle) }
+        val col = android.widget.FrameLayout(this).apply { background = chatWallpaper() }
         val name = repo.title(c)
         val (bar, t, s) = headerBar(name, null, back = true, avatarFor = name to (if (c.isGroup) c.id else c.peer(repo.me)))
         title = t; subtitle = s
@@ -207,7 +207,7 @@ class ChatActivity : Activity() {
     private fun dayChip(text: String): View {
         val wrap = LinearLayout(this).apply { gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(8)) }
         wrap.addView(label(text, 15f, C.text, weight = 500).apply {
-            setPadding(dp(18), dp(5), dp(18), dp(5)); background = rounded(0xF2FFFFFF.toInt(), dp(14).toFloat()); elevation = dp(1).toFloat()
+            setPadding(dp(18), dp(5), dp(18), dp(5)); background = rounded(if (C.isDark) 0xE61B2745.toInt() else 0xF2FFFFFF.toInt(), dp(14).toFloat()); elevation = if (C.isDark) 0f else dp(1).toFloat()
         })
         return wrap
     }
@@ -235,7 +235,7 @@ class ChatActivity : Activity() {
                 if (!c.isGroup) setOnClickListener { app.calls.startCall(c.peer(repo.me), video) }
             }
             val missed = !ok && !mine
-            val circleBg = android.widget.FrameLayout(this).apply { background = circle(0xFFFFFFFF.toInt()); elevation = dp(1).toFloat() }
+            val circleBg = android.widget.FrameLayout(this).apply { background = circle(if (C.isDark) 0x26FFFFFF else 0xFFFFFFFF.toInt()); elevation = if (C.isDark) 0f else dp(1).toFloat() }
             circleBg.addView(icon(when {
                 missed -> com.callingapp.R.drawable.ic_call_missed
                 video -> com.callingapp.R.drawable.ic_videocam

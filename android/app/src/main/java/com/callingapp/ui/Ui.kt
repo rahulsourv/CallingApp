@@ -33,33 +33,48 @@ import java.util.Locale
  * strong blue for actions. Calls switch to the night version: navy with cream controls.
  */
 object C {
-    const val isDark = false
-    const val bg = 0xFFE6EFF7.toInt()          // fallback behind the wave wallpaper
-    const val chatBg = 0xFFFDF8EA.toInt()      // behind chat bubbles (under the doodles)
-    const val surface = 0xB3FFFFFF.toInt()     // search pill, input, cards: frosted white
-    const val surface2 = 0xD9FFFFFF.toInt()    // pressed / secondary fills
-    const val stroke = 0x26FFFFFF               // hairline borders
-    const val panel = surface
+    /** Dark theme on? Set from the Settings choice (System / Light / Dark) before each screen is built. */
+    @Volatile var isDark = false
+        private set
+
+    /** Pick light or dark from the saved choice; "system" follows the phone's dark mode. */
+    fun resolve(ctx: Context) {
+        isDark = when (com.callingapp.App.I.prefs.theme) {
+            "dark" -> true
+            "light" -> false
+            else -> (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+    }
+
+    private fun pick(light: Int, dark: Int) = if (isDark) dark else light
+
+    val bg get() = pick(0xFFE6EFF7.toInt(), 0xFF0B1530.toInt())        // fallback behind the wave wallpaper
+    val chatBg get() = pick(0xFFFDF8EA.toInt(), 0xFF0E1A33.toInt())    // behind chat bubbles
+    val surface get() = pick(0xB3FFFFFF.toInt(), 0x24FFFFFF)            // search pill, input, cards
+    val surface2 get() = pick(0xD9FFFFFF.toInt(), 0x38FFFFFF)           // pressed / secondary fills
+    const val stroke = 0x26FFFFFF                                       // hairline borders
+    val panel get() = surface
     const val header = 0x00000000
-    const val accent = 0xFF1F4FD8.toInt()      // action blue: Next, send, +
-    const val onAccent = 0xFFFFFFFF.toInt()    // text and icons on blue
-    const val accentHi = 0xFF1F4FD8.toInt()    // blue text and icons on light
-    const val accentSoft = 0xFFCFE2F7.toInt()  // selected chip
-    const val navy = 0xFF14254A.toInt()        // titles, selected tab
-    const val text = 0xFF0E1526.toInt()
-    const val sub = 0xFF6A7183.toInt()
-    const val icon = 0xFF1E3A6E.toInt()
-    const val iconOff = 0xFF8A93A6.toInt()     // unselected tab
-    const val bubbleOut = 0xFFD3E5FB.toInt()   // my messages: pale blue
-    const val bubbleIn = 0xFFFFFFFF.toInt()
-    const val onBubble = text
-    const val tickBlue = 0xFF2E6FE0.toInt()     // read ticks
-    const val badgeBlue = 0xFF2457C5.toInt()
-    const val divider = 0x1F14254A
-    const val danger = 0xFFE5484D.toInt()      // hang up, missed calls
-    const val ok = 0xFF34C759.toInt()          // answer
-    const val chip = surface
-    const val ripple = 0x1A1F4FD8
+    val accent get() = pick(0xFF1F4FD8.toInt(), 0xFF4A7CF0.toInt())   // action blue: Next, send, +
+    const val onAccent = 0xFFFFFFFF.toInt()                             // text and icons on blue
+    val accentHi get() = pick(0xFF1F4FD8.toInt(), 0xFF8DB2FF.toInt())  // blue text and icons
+    val accentSoft get() = pick(0xFFCFE2F7.toInt(), 0x404A7CF0)        // selected chip
+    val navy get() = pick(0xFF14254A.toInt(), 0xFFF2F5FB.toInt())      // titles, selected tab
+    val text get() = pick(0xFF0E1526.toInt(), 0xFFEEF2F9.toInt())
+    val sub get() = pick(0xFF6A7183.toInt(), 0xFF98A2B6.toInt())
+    val icon get() = pick(0xFF1E3A6E.toInt(), 0xFFDCE4F2.toInt())
+    val iconOff get() = pick(0xFF8A93A6.toInt(), 0xFF7D879C.toInt())   // unselected tab
+    val bubbleOut get() = pick(0xFFD3E5FB.toInt(), 0xFF2A4A8C.toInt()) // my messages
+    val bubbleIn get() = pick(0xFFFFFFFF.toInt(), 0xFF1B2745.toInt())
+    val onBubble get() = text
+    val tickBlue get() = pick(0xFF2E6FE0.toInt(), 0xFF8DB8FF.toInt())  // read ticks
+    val badgeBlue get() = pick(0xFF2457C5.toInt(), 0xFF3F6FE6.toInt())
+    val divider get() = pick(0x1F14254A, 0x1FFFFFFF)
+    const val danger = 0xFFE5484D.toInt()                               // hang up, missed calls
+    const val ok = 0xFF34C759.toInt()                                   // answer
+    val chip get() = surface
+    val ripple get() = pick(0x1A1F4FD8, 0x24FFFFFF)
 
     // night palette for call screens
     const val night = 0xFF0D1A36.toInt()
@@ -85,8 +100,17 @@ fun Context.sf(weight: Int = 400): Typeface = resources.getFont(when {
 fun Context.sfDisplay(): Typeface = resources.getFont(R.font.sf_display_bold)
 
 /** Wave wallpaper behind a screen: light for the app, dark for calls. */
-fun View.wallpaper(dark: Boolean = false) {
+fun View.wallpaper(dark: Boolean = C.isDark) {
     background = WallpaperDrawable(context, if (dark) R.drawable.bg_waves_dark else R.drawable.bg_waves_light)
+}
+
+/** Chat doodles: cream in light mode; in dark mode the same doodles turned into a deep-navy pattern. */
+fun Context.chatWallpaper(): android.graphics.drawable.Drawable = WallpaperDrawable(this, R.drawable.bg_chat_doodle).apply {
+    if (C.isDark) colorFilter = android.graphics.ColorMatrixColorFilter(floatArrayOf(
+        -1f, 0f, 0f, 0f, 267f,
+        0f, -1f, 0f, 0f, 274f,
+        0f, 0f, -1f, 0f, 285f,
+        0f, 0f, 0f, 1f, 0f))
 }
 
 /** Draws a picture centre-cropped to the view (BitmapDrawable would stretch it). */
@@ -129,7 +153,7 @@ class LiquidGlass(private val radius: Float, private val dark: Boolean, private 
     override fun onBoundsChange(b: android.graphics.Rect) {
         r.set(b)
         fill.shader = null
-        fill.color = tint ?: if (dark) 0x2EFFFFFF else 0xB8FFFFFF.toInt()
+        fill.color = tint ?: if (dark) 0xB3101C3A.toInt() else 0xB8FFFFFF.toInt() // smoked navy / frosted white
         edge.strokeWidth = 1f
         edge.color = if (tint != null) 0x00000000 else if (dark) 0x1FFFFFFF else 0x99FFFFFF.toInt()
     }

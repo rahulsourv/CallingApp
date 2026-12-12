@@ -130,8 +130,8 @@ class SheetDrawable(private val ctx: Context, private val fill: Int, private val
 }
 
 /** Fully rounded frosted bar (controls while sharing the screen). */
-class SheetPill(ctx: Context) : android.graphics.drawable.Drawable() {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x2EFFFFFF }
+class SheetPill(ctx: Context, fill: Int = 0x2EFFFFFF) : android.graphics.drawable.Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f; color = 0x33FFFFFF }
 
     override fun draw(c: Canvas) {

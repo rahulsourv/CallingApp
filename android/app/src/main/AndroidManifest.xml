@@ -14,13 +14,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <application
         android:name=".App"
-        android:label="Callingapp"
+        android:label="Lucid"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true"
@@ -44,8 +46,11 @@
             android:theme="@style/AppTheme"
             android:screenOrientation="portrait"
             android:launchMode="singleTask"
+            android:taskAffinity="com.callingapp.call"
             android:excludeFromRecents="true"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
         <activity
             android:name=".ui.LabActivity"
             android:theme="@style/AppTheme"
@@ -57,6 +62,21 @@
             android:name=".call.CallService"
             android:exported="false"
             android:foregroundServiceType="camera|microphone|mediaProjection" />
+        <service
+            android:name=".KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the messenger connected so incoming messages and calls arrive while the app is closed" />
+        </service>
+        <receiver android:name=".Notifier$Actions" android:exported="false" />
+        <receiver android:name=".KeepAliveService$Boot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".PushService"
             android:exported="false">

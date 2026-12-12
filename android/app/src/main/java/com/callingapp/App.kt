@@ -27,17 +27,18 @@ class App : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             var started = 0
             override fun onActivityStarted(a: Activity) {
-                if (started++ == 0) { repo.foreground = true; repo.kick() }
+                if (started++ == 0) { repo.foreground = true; repo.kick(); KeepAliveService.start(this@App) }
             }
             override fun onActivityStopped(a: Activity) {
                 if (--started == 0) repo.foreground = false
             }
-            override fun onActivityCreated(a: Activity, b: Bundle?) = Unit
+            override fun onActivityCreated(a: Activity, b: Bundle?) = com.callingapp.ui.C.resolve(a)
             override fun onActivityResumed(a: Activity) = Unit
             override fun onActivityPaused(a: Activity) = Unit
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) = Unit
             override fun onActivityDestroyed(a: Activity) = Unit
         })
+        com.callingapp.ui.C.resolve(this)
         repo.start()
         if (repo.loggedIn) fetchPushToken()
     }
@@ -54,6 +55,7 @@ class App : Application() {
 
     /** On logout: drop this phone's token so the old account stops getting its notifications. */
     fun dropPushToken() {
+        KeepAliveService.stop(this)
         try { com.google.firebase.messaging.FirebaseMessaging.getInstance().deleteToken() } catch (_: Exception) {}
     }
 

@@ -114,7 +114,8 @@ class HomeActivity : Activity() {
 
         applyInsets(root)
         setContentView(root)
-        select(Tab.CHATS)
+        select(intent.getStringExtra("tab")?.let { t -> Tab.entries.firstOrNull { it.name == t } } ?: Tab.CHATS)
+        intent.removeExtra("tab")
         askPermissions()
         intro()
     }
@@ -328,6 +329,50 @@ class HomeActivity : Activity() {
         me.addView(icon(R.drawable.ic_chevron_right, C.iconOff, 20))
         col.addView(me)
 
+        // appearance + background connection
+        val prefsCard = vbox().apply { background = glass(dp(20).toFloat()) }
+        col.addView(prefsCard, lp(MATCH, WRAP).apply { topMargin = dp(22) })
+        val themeRow = hbox().apply { setPadding(dp(16), dp(14), dp(14), dp(14)) }
+        themeRow.addView(iconTile(R.drawable.ic_settings, false))
+        themeRow.addView(label("Theme", 17f, C.text).apply { setPadding(dp(14), 0, 0, 0) }, lp(0, WRAP, 1f))
+        val seg = hbox().apply { background = rounded(if (C.isDark) 0x1FFFFFFF else 0x1414254A, dp(12).toFloat()); setPadding(dp(3), dp(3), dp(3), dp(3)) }
+        for ((key, text) in listOf("system" to "Auto", "light" to "Light", "dark" to "Dark")) {
+            val on = app.prefs.theme == key
+            seg.addView(label(text, 14.5f, if (on) C.onAccent else C.text, weight = if (on) 600 else 500).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                if (on) background = rounded(C.accent, dp(10).toFloat())
+                contentDescription = "$text theme"
+                setOnClickListener {
+                    if (app.prefs.theme == key) return@setOnClickListener
+                    app.prefs.theme = key
+                    C.resolve(this@HomeActivity)
+                    intent.putExtra("tab", Tab.PROFILE.name)
+                    recreate()
+                }
+            })
+        }
+        themeRow.addView(seg)
+        prefsCard.addView(themeRow)
+        prefsCard.addView(View(this).apply { setBackgroundColor(C.divider) }, LinearLayout.LayoutParams(MATCH, 1).apply { leftMargin = dp(60) })
+        val keepRow = hbox().apply { setPadding(dp(16), dp(14), dp(14), dp(14)) }
+        keepRow.addView(iconTile(R.drawable.ic_chat, false))
+        val kt = vbox().apply { setPadding(dp(14), 0, dp(8), 0) }
+        kt.addView(label("Stay connected", 17f, C.text))
+        kt.addView(label("Get messages and calls while Lucid is closed", 14f, C.sub), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(1) })
+        keepRow.addView(kt, lp(0, WRAP, 1f))
+        keepRow.addView(android.widget.Switch(this).apply {
+            isChecked = app.prefs.keepAlive
+            thumbTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(C.accent, 0xFFF4F4F6.toInt()))
+            trackTintList = android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(C.accent, 0x5978808F))
+            contentDescription = "Stay connected"
+            setOnCheckedChangeListener { _, on ->
+                app.prefs.keepAlive = on
+                if (on) com.callingapp.KeepAliveService.start(this@HomeActivity) else com.callingapp.KeepAliveService.stop(this@HomeActivity)
+            }
+        })
+        prefsCard.addView(keepRow)
+
         // grouped settings in one frosted card, hairlines between rows
         val group = vbox().apply { background = glass(dp(20).toFloat()) }
         col.addView(group, lp(MATCH, WRAP).apply { topMargin = dp(22) })
@@ -337,10 +382,7 @@ class HomeActivity : Activity() {
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 if (onClick != null) { background = ripple(null); setOnClickListener { onClick() } }
             }
-            r.addView(FrameLayout(this).apply {
-                background = rounded(if (tint == C.danger) 0x1FE5484D else C.accentSoft, dp(9).toFloat())
-                addView(icon(res, if (tint == C.danger) C.danger else C.accentHi, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(30), dp(30)))
+            r.addView(iconTile(res, tint == C.danger))
             val t = vbox().apply { setPadding(dp(14), 0, 0, 0) }
             t.addView(label(text, 17f, tint))
             if (sub != null) t.addView(label(sub, 14f, C.sub, lines = 1), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(1) })
@@ -353,14 +395,21 @@ class HomeActivity : Activity() {
         item(R.drawable.ic_more, "Server", app.prefs.server, onClick = null)
         item(R.drawable.ic_group, "Invite a friend", "Share the app") {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, "Let's talk on Callingapp: https://github.com/rahulsourv/CallingApp/releases"), "Invite a friend"))
+                .putExtra(Intent.EXTRA_TEXT, "Let's talk on Lucid: https://github.com/rahulsourv/CallingApp/releases"), "Invite a friend"))
         }
         item(R.drawable.ic_logout, "Log out", null, C.danger) {
             App.I.dropPushToken(); repo.logout(); startActivity(Intent(this, LoginActivity::class.java)); finish()
         }
-        col.addView(label("Callingapp ${versionName()}", 13f, C.sub).apply { gravity = Gravity.CENTER },
+        col.addView(label("Lucid ${versionName()}", 13f, C.sub).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(24) })
         profileView.addView(ScrollView(this).apply { addView(col) })
+    }
+
+    /** Small rounded square with a tinted icon, at the start of a settings row. */
+    private fun iconTile(res: Int, danger: Boolean) = FrameLayout(this).apply {
+        background = rounded(if (danger) 0x1FE5484D else C.accentSoft, dp(9).toFloat())
+        addView(icon(res, if (danger) C.danger else C.accentHi, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
     }
 
     private fun versionName() = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }

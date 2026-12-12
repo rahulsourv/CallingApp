@@ -68,6 +68,14 @@ class Prefs(ctx: Context) {
 
     /** Testing only: skip direct connections so calls go through the server relay. */
     val forceRelay get() = p.getBoolean("forceRelay", false)
+    /** Keep the live connection open while the app is closed (see KeepAliveService). */
+    var keepAlive: Boolean
+        get() = p.getBoolean("keepAlive", true)
+        set(v) = p.edit().putBoolean("keepAlive", v).apply()
+    /** "system", "light" or "dark". */
+    var theme: String
+        get() = p.getString("theme", "system") ?: "system"
+        set(v) = p.edit().putString("theme", v).apply()
     var pushToken: String
         get() = p.getString("pushToken", "") ?: ""
         set(v) = p.edit().putString("pushToken", v).apply()

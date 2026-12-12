@@ -63,8 +63,8 @@ class GlassView(ctx: Context, private val dark: Boolean = C.isDark) : FrameLayou
         edge.strokeWidth = 1f
         edge.color = if (dark) 0x40000000 else 0x1A000000
         tint.color = when {
-            dark && blurOn -> 0x99101010.toInt()
-            dark -> 0xF0101010.toInt()
+            dark && blurOn -> 0xA60E1A33.toInt()
+            dark -> 0xF00E1A33.toInt()
             blurOn -> 0xA6FFFFFF.toInt()
             else -> 0xF2FFFFFF.toInt()
         }
@@ -98,7 +98,7 @@ class GlassView(ctx: Context, private val dark: Boolean = C.isDark) : FrameLayou
         rim.strokeWidth = 1f
         rim.color = if (dark) 0x1AFFFFFF else 0x1F000000
         shine.shader = LinearGradient(0f, 0f, 0f, h * 0.5f, if (dark) 0x0AFFFFFF else 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP)
-        if (radius > 0 && dark && !clear) tint.color = if (blurOn) 0xC7141414.toInt() else 0xF2141414.toInt()
+        if (radius > 0 && dark && !clear) tint.color = if (blurOn) 0xC70E1A33.toInt() else 0xF20E1A33.toInt()
     }
 
     /** Copy what's behind us (as a display list, not pixels) into the blurred node. */
