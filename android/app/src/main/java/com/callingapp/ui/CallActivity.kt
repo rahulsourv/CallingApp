@@ -56,6 +56,12 @@ class CallActivity : Activity() {
     private lateinit var topStatus: TextView
     private lateinit var controls: LinearLayout
     private lateinit var statsView: TextView
+    private lateinit var rings: RingsView
+    private lateinit var wave: WaveView
+    private lateinit var waitTop: TextView
+    private var sharePanel: View? = null     // "You're sharing your screen!" over everything
+    private var builtVideoLayout = false     // controls built as the video sheet (vs the voice row)
+    private var nightBg: Boolean? = null      // wave wallpaper (true) or black behind video (false)
 
     // video
     private var bigClip: FrameLayout? = null
@@ -118,6 +124,7 @@ class CallActivity : Activity() {
         builtFor = c.id
         val name = app.repo.name(c.peer)
         root = FrameLayout(this).apply { setBackgroundColor(CALL_BG) }
+        nightBg = null
         bigClip = null; bigFrame = null; bigView = null; smallFrame = null; smallView = null
         tile = null; handle = null; strip = null; sharingChip = null; zoomChip = null
         peerCover = null; tileCover = null; peerCamBox = null; peerCamFrame = null; peerCamView = null; fullScreen = false
@@ -125,23 +132,40 @@ class CallActivity : Activity() {
 
         if (c.video) buildVideo(name, c.peer) else calls.attachSurfaces(null, null)
 
-        // Centered avatar + name + status: while ringing/connecting, and for voice calls.
-        waiting = vbox().apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(avatar(name, c.peer, 112).apply { background = ringCircle(C.avatar(c.peer), C.accent, dp(3)); breathe(1.05f, 2200) })
-            addView(label(name, 28f, Color.WHITE, bold = true, lines = 1).apply { setPadding(0, dp(20), 0, dp(4)) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        // Voice / ringing screen: chevron and connection line at the top, big name and timer,
+        // the cream avatar inside breathing rings, and a gold waveform.
+        waiting = vbox().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(6), 0, 0) }
+        val waitHead = FrameLayout(this)
+        waitHead.addView(backChevron(Color.WHITE) { onBackPressedCompat() }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(10) })
+        waitTop = label("", 15.5f, 0xFFC4CCDA.toInt(), weight = 500, lines = 1)
+        waitHead.addView(waitTop, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        waiting.addView(waitHead, LinearLayout.LayoutParams(MATCH, dp(52)))
+        waiting.addView(label(name, 34f, Color.WHITE, lines = 1).apply { typeface = sfDisplay(); gravity = Gravity.CENTER; setPadding(dp(24), dp(22), dp(24), 0) },
+            LinearLayout.LayoutParams(MATCH, WRAP))
+        waitingStatus = label("", 26f, 0xFFB9C1CF.toInt()).apply { fontFeatureSettings = "tnum"; gravity = Gravity.CENTER }
+        waiting.addView(waitingStatus, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        waiting.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        rings = RingsView(this)
+        val face = avatar(name, c.peer, 168).apply {
+            setTextColor(C.onCream); textSize = 56f
+            background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFFFBF5E4.toInt(), 0xFFDCCFA9.toInt())).apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(dp(6), 0x40FFFFFF) }
         }
-        waitingStatus = label("", 16f, 0xFFB8B8B8.toInt())
-        waiting.addView(waitingStatus, LinearLayout.LayoutParams(WRAP, WRAP))
-        root.addView(waiting, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER).apply { bottomMargin = dp(120) })
-        waiting.post { waiting.staggerChildren(each = 90, y = 24f) }
+        rings.setCenter(face, 168)
+        waiting.addView(rings, LinearLayout.LayoutParams(dp(300), dp(300)))
+        wave = WaveView(this)
+        waiting.addView(wave, LinearLayout.LayoutParams(dp(120), dp(40)).apply { topMargin = dp(18) })
+        waiting.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        waiting.addView(View(this), LinearLayout.LayoutParams(1, dp(CONTROLS_H + 40)))
+        root.addView(waiting, FrameLayout.LayoutParams(MATCH, MATCH))
+        waiting.post { waiting.staggerChildren(each = 80, y = 24f) }
 
         // Top bar over video: minimise · name + timer/path · stats.
         topBar = FrameLayout(this).apply {
             setPadding(dp(16), dp(10), dp(16), dp(40))
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x99000000.toInt(), 0))
         }
-        topBar.addView(roundButton(R.drawable.ic_back, CTRL, size = 44) { onBackPressedCompat() },
+        topBar.addView(backChevron(Color.WHITE) { onBackPressedCompat() },
             FrameLayout.LayoutParams(dp(44), dp(44), Gravity.START or Gravity.TOP))
         val titles = vbox().apply { gravity = Gravity.CENTER_HORIZONTAL }
         titles.addView(label(name, 17f, Color.WHITE, bold = true, lines = 1).apply { setShadowLayer(6f, 0f, 1f, Color.BLACK) }, LinearLayout.LayoutParams(WRAP, WRAP))
@@ -162,10 +186,11 @@ class CallActivity : Activity() {
 
         controls = vbox().apply {
             clipChildren = false; clipToPadding = false
-            gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(12), dp(40), dp(12), dp(28))
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0x8C000000.toInt(), 0))
+            gravity = Gravity.CENTER_HORIZONTAL
         }
+        if (c.video) buildSharePanel()
         root.addView(controls, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        controls.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) controls.post { fitToControls() } }
 
         if (c.video) buildVideoOverlays()
 
@@ -305,13 +330,6 @@ class CallActivity : Activity() {
         root.addView(h, FrameLayout.LayoutParams(dp(30), dp(76), Gravity.TOP or Gravity.START))
         handle = h
 
-        sharingChip = label("You're sharing your screen", 13.5f, C.onAccent, bold = true).apply {
-            background = rounded(C.accent, dp(18).toFloat())
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            visibility = View.GONE
-        }
-        root.addView(sharingChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(84) })
-
         zoomChip = label("1×", 14f, Color.WHITE, bold = true).apply {
             gravity = Gravity.CENTER
             glassBg(20, dark = true, elevationDp = 6)
@@ -324,6 +342,54 @@ class CallActivity : Activity() {
             }
         }
         root.addView(zoomChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(CONTROLS_H + 10) })
+    }
+
+    /** While I share my screen: a calm night page instead of the video, with a Stop sharing button. */
+    private fun buildSharePanel() {
+        val p = vbox().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            wallpaper(dark = true)
+            visibility = View.GONE
+            isClickable = true
+        }
+        val head = FrameLayout(this)
+        head.addView(backChevron(Color.WHITE) { onBackPressedCompat() }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(10) })
+        val who = hbox().apply { gravity = Gravity.CENTER_VERTICAL }
+        who.addView(icon(R.drawable.ic_screen_share, Color.WHITE, 22))
+        who.addView(label(app.repo.name(calls.call?.peer ?: 0), 20f, Color.WHITE, weight = 600, lines = 1).apply { setPadding(dp(10), 0, 0, 0) })
+        head.addView(who, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+        p.addView(head, LinearLayout.LayoutParams(MATCH, dp(56)).apply { topMargin = dp(6) })
+        p.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        // illustration: a glowing screen in a soft disc
+        val art = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                gradientType = android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = dp(120).toFloat()
+                colors = intArrayOf(0x405B8BD6, 0x005B8BD6)
+            }
+        }
+        art.addView(FrameLayout(this).apply {
+            background = rounded(0x26FFFFFF, dp(36).toFloat())
+            addView(icon(R.drawable.ic_screen_share, C.cream, 72), FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
+            breathe(1.04f, 2400)
+        }, FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER))
+        p.addView(art, LinearLayout.LayoutParams(dp(240), dp(240)))
+        p.addView(label("You\u2019re sharing your screen!", 25f, C.cream, weight = 600).apply { gravity = Gravity.CENTER; setPadding(dp(24), dp(18), dp(24), 0) },
+            LinearLayout.LayoutParams(MATCH, WRAP))
+        p.addView(label("You can switch to other apps for your friends to see.", 16.5f, 0xFFD9DEE8.toInt()).apply {
+            gravity = Gravity.CENTER; setPadding(dp(28), dp(10), dp(28), 0); setLineSpacing(0f, 1.15f)
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        p.addView(label("Stop sharing", 19f, C.onCream, weight = 600).apply {
+            gravity = Gravity.CENTER
+            glassBg(30, tint = C.cream, elevationDp = 4)
+            setPadding(dp(40), dp(16), dp(40), dp(16))
+            setOnClickListener { calls.stopScreenShare() }
+        }, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = dp(40) })
+        p.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        p.addView(View(this), LinearLayout.LayoutParams(1, dp(CONTROLS_H + 30)))
+        root.addView(p, FrameLayout.LayoutParams(MATCH, MATCH))
+        sharePanel = p
     }
 
     private fun attach() {
@@ -439,7 +505,7 @@ class CallActivity : Activity() {
         val h = tile?.height ?: dp(TILE_H)
         val bars = controlsVisible && calls.remoteVideoSize != null
         val top = dp(if (bars) 62 else EDGE).toFloat()
-        val bottom = (innerH() - h - dp(if (bars || calls.remoteVideoSize == null) CONTROLS_H else EDGE)).toFloat()
+        val bottom = (innerH() - h - if (bars || calls.remoteVideoSize == null) ctrlH() else dp(EDGE)).toFloat()
         return y.coerceIn(top, maxOf(top, bottom))
     }
 
@@ -470,7 +536,7 @@ class CallActivity : Activity() {
         var x: Float; var y: Float
         when {
             fullScreen -> { x = (iw + dp(40)).toFloat(); y = tileY }
-            shareLayout -> { x = (iw - wantW - dp(14)).toFloat(); y = (ih - dp(CONTROLS_H) - dp(STRIP_H) + (dp(STRIP_H) - wantH) / 2).toFloat() }
+            shareLayout -> { x = (iw - wantW - dp(14)).toFloat(); y = (ih - ctrlH() - dp(STRIP_H) + (dp(STRIP_H) - wantH) / 2).toFloat() }
             hiddenSide < 0 -> { x = -(wantW + dp(40)).toFloat(); y = tileY }
             hiddenSide > 0 -> { x = (iw + dp(40)).toFloat(); y = tileY }
             else -> { x = minOf(tileX, (iw - wantW - dp(EDGE)).toFloat()); y = clampY(tileY) }
@@ -503,13 +569,23 @@ class CallActivity : Activity() {
         layoutShare()
     }
 
+    /** Height the controls take at the bottom (measured once laid out). */
+    private fun ctrlH() = if (::controls.isInitialized && controls.height > 0) controls.height else dp(CONTROLS_H)
+
+    /** The controls changed height (voice row <-> video sheet): move what sits above them. */
+    private fun fitToControls() {
+        strip?.let { v -> (v.layoutParams as FrameLayout.LayoutParams).let { it.bottomMargin = ctrlH(); v.layoutParams = it } }
+        zoomChip?.let { v -> (v.layoutParams as FrameLayout.LayoutParams).let { it.bottomMargin = ctrlH() + dp(10); v.layoutParams = it } }
+        if (shareLayout) layoutShare() else placeTile(false)
+    }
+
     private fun layoutShare() {
         val docked = shareLayout && !fullScreen
         strip?.visibility = if (docked) View.VISIBLE else View.GONE
         bigClip?.let { c ->
             val lp = c.layoutParams as FrameLayout.LayoutParams
             lp.topMargin = if (docked) dp(64) else 0
-            lp.bottomMargin = if (docked) dp(CONTROLS_H + STRIP_H) else 0
+            lp.bottomMargin = if (docked) ctrlH() + dp(STRIP_H) else 0
             c.layoutParams = lp
         }
         applyAspects()
@@ -534,6 +610,7 @@ class CallActivity : Activity() {
 
     // ------------------------------------------------------------------ controls
 
+    /** Small glass circle used in the video top bar (stats). */
     private fun roundButton(res: Int, bg: Int, tint: Int = Color.WHITE, size: Int = 56, onClick: () -> Unit) = FrameLayout(this).apply {
         if (bg == CTRL) glassBg(size / 2, dark = true, elevationDp = 0) else glassBg(size / 2, tint = bg, elevationDp = 0)
         addView(ImageView(this@CallActivity).apply {
@@ -543,58 +620,117 @@ class CallActivity : Activity() {
         setOnClickListener { onClick(); bumpAutoHide() }
     }
 
+    /**
+     * Round control. on = toggled (speaker on, muted, camera off, sharing): cream with a navy icon.
+     * Otherwise frosted glass with a white icon; [fill] overrides (red hang-up, green answer).
+     */
+    private fun ctrl(res: Int, desc: String, on: Boolean = false, fill: Int? = null, size: Int = 72, onClick: () -> Unit) = FrameLayout(this).apply {
+        contentDescription = desc
+        when {
+            fill != null -> glassBg(size / 2, tint = fill, elevationDp = 2)
+            on -> glassBg(size / 2, tint = C.cream, elevationDp = 2)
+            else -> glassBg(size / 2, dark = true, tint = C.nightGlass, elevationDp = 0)
+        }
+        val ic = size * 30 / 72
+        addView(icon(res, if (on && fill == null) C.onCream else Color.WHITE, ic), FrameLayout.LayoutParams(dp(ic), dp(ic), Gravity.CENTER))
+        setOnClickListener { onClick(); bumpAutoHide() }
+    }
+
+    /** A control with its name underneath (video sheet, incoming call). */
+    private fun labeled(btn: View, text: String, size: Int) = vbox().apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        clipChildren = false; clipToPadding = false
+        addView(btn, LinearLayout.LayoutParams(dp(size), dp(size)))
+        addView(label(text, 15f, Color.WHITE, weight = 500).apply { setPadding(0, dp(8), 0, 0) }, LinearLayout.LayoutParams(WRAP, WRAP))
+    }
+
+    /** Wide pill toggle in the video sheet ("Camera Off", "Speaker"). */
+    private fun pill(res: Int, text: String, on: Boolean, onClick: () -> Unit) = hbox().apply {
+        gravity = Gravity.CENTER
+        contentDescription = text
+        if (on) glassBg(28, tint = C.cream, elevationDp = 0) else glassBg(28, dark = true, tint = 0x33FFFFFF, elevationDp = 0)
+        val tint = if (on) C.onCream else Color.WHITE
+        addView(icon(res, tint, 24))
+        addView(label(text, 17f, tint, weight = 500).apply { setPadding(dp(12), 0, 0, 0) })
+        setOnClickListener { onClick(); bumpAutoHide() }
+    }
+
+    private fun row() = hbox().apply { gravity = Gravity.CENTER; clipChildren = false; clipToPadding = false }
+
+    private fun spread(r: LinearLayout, views: List<View>, w: Int) {
+        for (v in views) r.addView(v, LinearLayout.LayoutParams(0, WRAP, 1f).apply { gravity = Gravity.CENTER })
+        r.setPadding(dp(w), 0, dp(w), 0)
+    }
 
     private fun buildControls() {
         controls.removeAllViews()
         val c = calls.call ?: return
         builtState = c.state; builtMuted = calls.muted; builtSpeaker = calls.speaker; builtSharing = calls.sharing; builtCamera = calls.cameraOn
-        when (c.state) {
-            State.INCOMING -> {
-                val row = hbox().apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(24)); clipChildren = false; clipToPadding = false }
-                row.addView(roundButton(R.drawable.ic_call_end, C.danger, size = 72) { calls.decline() }.apply { contentDescription = "Decline" }, LinearLayout.LayoutParams(dp(72), dp(72)))
-                row.addView(View(this), lp(dp(96), 1))
-                row.addView(roundButton(if (c.video) R.drawable.ic_videocam else R.drawable.ic_call, C.accent, C.onAccent, size = 72) { calls.accept() }.apply { contentDescription = "Accept" }, LinearLayout.LayoutParams(dp(72), dp(72)))
-                controls.addView(row)
+        val videoLayout = c.video && c.state == State.ACTIVE && calls.remoteVideoSize != null && !calls.sharing
+        builtVideoLayout = videoLayout
+        controls.background = null
+        controls.setPadding(0, 0, 0, 0)
+        when {
+            c.state == State.INCOMING -> {
+                val r = row().apply { setPadding(0, dp(8), 0, dp(36)) }
+                r.addView(labeled(ctrl(R.drawable.ic_call_end, "Decline", fill = C.danger, size = 76) { calls.decline() }, "Decline", 76))
+                r.addView(View(this), lp(dp(110), 1))
+                r.addView(labeled(ctrl(if (c.video) R.drawable.ic_videocam else R.drawable.ic_call, "Accept", fill = C.ok, size = 76) { calls.accept() }, "Accept", 76))
+                controls.addView(r)
+                r.staggerChildren(each = 110, y = 50f)
+                val accept = (r.getChildAt(2) as ViewGroup).getChildAt(0)
+                accept.postDelayed({ accept.breathe(1.08f, 1400) }, 700) // the answer button pulses
             }
-            State.ENDED -> Unit
+            c.state == State.ENDED -> Unit
+            videoLayout -> {
+                // warm frosted sheet over the video: four round controls with names, then two wide pills
+                controls.background = SheetDrawable(this, 0x8C8C8378.toInt())
+                controls.setPadding(0, dp(34), 0, dp(26))
+                val r1 = row()
+                spread(r1, listOf(
+                    labeled(ctrl(R.drawable.ic_screen_share, "Share screen", on = false, size = 64) { toggleShare() }, "share", 64),
+                    labeled(ctrl(if (calls.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (calls.muted) "Unmute" else "Mute", calls.muted, size = 64) { calls.toggleMute() },
+                        if (calls.muted) "unmute" else "mute", 64),
+                    labeled(ctrl(R.drawable.ic_flip_camera, "Flip camera", size = 64) { flipCamera() }.apply { alpha = if (calls.cameraOn) 1f else 0.4f }, "flip", 64),
+                    labeled(ctrl(R.drawable.ic_close, "Hang up", fill = C.danger, size = 64) { calls.hangup() }, "end", 64),
+                ), 14)
+                controls.addView(r1, lp(MATCH, WRAP))
+                val r2 = row().apply { setPadding(dp(36), dp(22), dp(36), 0) }
+                r2.addView(pill(if (calls.cameraOn) R.drawable.ic_videocam_off else R.drawable.ic_videocam, if (calls.cameraOn) "Camera Off" else "Camera On", !calls.cameraOn) { calls.toggleCamera() },
+                    LinearLayout.LayoutParams(0, dp(56), 1f).apply { rightMargin = dp(8) })
+                r2.addView(pill(if (calls.speaker) R.drawable.ic_volume_up else R.drawable.ic_volume_down, "Speaker", calls.speaker) { calls.toggleSpeaker() },
+                    LinearLayout.LayoutParams(0, dp(56), 1f).apply { leftMargin = dp(8) })
+                controls.addView(r2, lp(MATCH, WRAP))
+                if (firstBar) { firstBar = false; controls.from(y = 80f, alpha = 0f, duration = 700, ease = Ease.expoOut) }
+            }
+            calls.sharing -> {
+                // floating glass bar under the "You're sharing" page
+                val bar = row().apply { setPadding(dp(14), dp(14), dp(14), dp(14)); background = SheetPill(this@CallActivity) }
+                val items = listOf(
+                    ctrl(if (calls.cameraOn) R.drawable.ic_videocam else R.drawable.ic_videocam_off, if (calls.cameraOn) "Turn camera off" else "Turn camera on", !calls.cameraOn, size = 60) { calls.toggleCamera() },
+                    ctrl(if (calls.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (calls.muted) "Unmute" else "Mute", !calls.muted, size = 60) { calls.toggleMute() },
+                    ctrl(if (calls.speaker) R.drawable.ic_volume_up else R.drawable.ic_volume_down, "Speaker", calls.speaker, size = 60) { calls.toggleSpeaker() },
+                    ctrl(R.drawable.ic_call_end, "Hang up", fill = C.danger, size = 60) { calls.hangup() },
+                )
+                for ((i, v) in items.withIndex()) bar.addView(v, LinearLayout.LayoutParams(dp(60), dp(60)).apply { if (i > 0) leftMargin = dp(16) })
+                controls.setPadding(dp(16), 0, dp(16), dp(22))
+                controls.addView(bar, LinearLayout.LayoutParams(WRAP, WRAP))
+            }
             else -> {
-                // One liquid-glass pill like Apple's: icon + label segments; "on" segments get a brighter
-                // glass lens. Hanging up stays a separate red button.
-                val row = hbox().apply { gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
-                val pill = GlassView(this).apply { radius = dp(31).toFloat() }
-                val segs = hbox().apply { setPadding(dp(5), dp(5), dp(5), dp(5)) }
-                fun seg(res: Int, text: String, on: Boolean, onClick: () -> Unit) {
-                    val v = vbox().apply {
-                        gravity = Gravity.CENTER
-                        contentDescription = text
-                        if (on) background = rounded(0x33FFFFFF, dp(26).toFloat())
-                        addView(ImageView(this@CallActivity).apply {
-                            setImageResource(res)
-                            imageTintList = android.content.res.ColorStateList.valueOf(if (on) C.accentHi else Color.WHITE)
-                        }, LinearLayout.LayoutParams(dp(24), dp(24)))
-                        setOnClickListener { onClick(); bumpAutoHide() }
-                        pressScale(0.9f)
-                    }
-                    segs.addView(v, LinearLayout.LayoutParams(dp(54), dp(52)))
-                }
-                seg(if (calls.speaker) R.drawable.ic_volume_up else R.drawable.ic_volume_down, "Speaker", calls.speaker) { calls.toggleSpeaker() }
-                if (c.video && !calls.sharing && calls.cameraOn) seg(R.drawable.ic_flip_camera, "Flip camera", false) { flipCamera() }
-                if (c.video) seg(if (calls.cameraOn) R.drawable.ic_videocam else R.drawable.ic_videocam_off, if (calls.cameraOn) "Turn camera off" else "Turn camera on", !calls.cameraOn) { calls.toggleCamera() }
-                if (c.video && c.state == State.ACTIVE) seg(R.drawable.ic_screen_share, if (calls.sharing) "Stop" else "Share", calls.sharing) { toggleShare() }
-                seg(if (calls.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (calls.muted) "Unmute" else "Mute", calls.muted) { calls.toggleMute() }
-                pill.addView(segs)
-                row.addView(pill, LinearLayout.LayoutParams(WRAP, WRAP))
-                row.addView(roundButton(R.drawable.ic_call_end, C.danger, size = 62) { calls.hangup() }.apply { contentDescription = "Hang up" },
-                    LinearLayout.LayoutParams(dp(62), dp(62)).apply { leftMargin = dp(10) })
-                controls.addView(row, LinearLayout.LayoutParams(WRAP, WRAP))
-                if (firstBar) { firstBar = false; stagger(listOf(pill, row.getChildAt(1)), each = 90, y = 40f, scale = 0.9f) }
+                // voice call (or video not started yet): one row on a translucent night sheet
+                controls.background = SheetDrawable(this, 0x26FFFFFF)
+                controls.setPadding(0, dp(40), 0, dp(30))
+                val r = row()
+                val items = mutableListOf<View>(
+                    ctrl(if (calls.speaker) R.drawable.ic_volume_up else R.drawable.ic_volume_down, "Speaker", calls.speaker) { calls.toggleSpeaker() })
+                if (c.video) items += ctrl(if (calls.cameraOn) R.drawable.ic_videocam else R.drawable.ic_videocam_off,
+                    if (calls.cameraOn) "Turn camera off" else "Turn camera on", !calls.cameraOn) { calls.toggleCamera() }
+                items += ctrl(if (calls.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (calls.muted) "Unmute" else "Mute", calls.muted) { calls.toggleMute() }
+                items += ctrl(R.drawable.ic_call_end, "Hang up", fill = C.danger) { calls.hangup() }
+                for ((i, v) in items.withIndex()) r.addView(v, LinearLayout.LayoutParams(dp(72), dp(72)).apply { if (i > 0) leftMargin = dp(if (items.size > 3) 18 else 34) })
+                controls.addView(r, LinearLayout.LayoutParams(WRAP, WRAP))
+                if (firstBar) { firstBar = false; r.staggerChildren(each = 80, y = 40f) }
             }
-        }
-        if (c.state == State.INCOMING && controls.childCount > 0) {
-            val r = controls.getChildAt(0) as ViewGroup
-            r.staggerChildren(each = 110, y = 50f)
-            val accept = r.getChildAt(r.childCount - 1)
-            accept.postDelayed({ accept.breathe(1.08f, 1400) }, 700) // the answer button pulses (yoyo)
         }
     }
 
@@ -667,7 +803,9 @@ class CallActivity : Activity() {
         val c = calls.call
         if (c == null) { finish(); return }
         if (c.id != builtFor) { build(); return }
-        if (c.state != builtState || calls.muted != builtMuted || calls.speaker != builtSpeaker || calls.sharing != builtSharing || calls.cameraOn != builtCamera) {
+        val videoLayout = c.video && c.state == State.ACTIVE && calls.remoteVideoSize != null && !calls.sharing
+        if (c.state != builtState || calls.muted != builtMuted || calls.speaker != builtSpeaker || calls.sharing != builtSharing ||
+            calls.cameraOn != builtCamera || videoLayout != builtVideoLayout) {
             buildControls()
         }
         if (c.state == State.ACTIVE && wifiLock == null) wifiLock = NetInfo.acquireWifiLock(this)
@@ -680,15 +818,21 @@ class CallActivity : Activity() {
             controlsVisible -> View.VISIBLE
             else -> View.INVISIBLE
         }
-        root.setBackgroundColor(if (haveRemoteVideo) Color.BLACK else CALL_BG)
+        if (nightBg != !haveRemoteVideo) {
+            nightBg = !haveRemoteVideo
+            if (haveRemoteVideo) root.setBackgroundColor(Color.BLACK) else root.wallpaper(dark = true)
+        }
+        rings.live = c.state == State.ACTIVE
+        wave.active = c.state == State.ACTIVE && !calls.muted
+        sharePanel?.visibility = if (calls.sharing && c.state == State.ACTIVE) View.VISIBLE else View.GONE
         if (c.video) {
             if (swapped && (calls.sharing || !calls.cameraOn || !calls.peerCameraOn)) swap()
             setShareLayout(haveRemoteVideo && calls.remoteIsScreen)
             peerCover?.visibility = if (haveRemoteVideo && !calls.peerCameraOn && !calls.remoteIsScreen) View.VISIBLE else View.GONE
             tileCover?.visibility = if (calls.cameraOn) View.GONE else View.VISIBLE
             peerCamView?.visibility = if (calls.peerCameraOn) View.VISIBLE else View.GONE
-            tile?.visibility = if (c.state == State.ACTIVE || c.state == State.CONNECTING) View.VISIBLE else View.INVISIBLE
-            sharingChip?.visibility = if (calls.sharing) View.VISIBLE else View.GONE
+            // the tile is a media-overlay surface: it would sit on top of the sharing page, so hide it then
+            tile?.visibility = if ((c.state == State.ACTIVE || c.state == State.CONNECTING) && !calls.sharing) View.VISIBLE else View.INVISIBLE
             placeTile(true)
             renderZoom()
         }
@@ -721,7 +865,13 @@ class CallActivity : Activity() {
     private fun renderStatus() {
         val c = calls.call ?: return
         val t = statusText(c)
-        waitingStatus.text = t
+        waitingStatus.text = if (c.state == State.ACTIVE) Fmt.duration(((SystemClock.elapsedRealtime() - c.connectedAt) / 1000).toInt()) else t
+        val path = calls.session?.path ?: c.path
+        waitTop.text = when (c.state) {
+            State.ACTIVE -> if (path.startsWith("direct")) "Direct Wi-Fi connection" else if (path == "relay") "Connected via server" else path
+            State.INCOMING, State.ENDED -> ""
+            else -> if (c.video) "Video call" else "Voice call"
+        }
         topStatus.text = t
         if (showStats) {
             val s = calls.session
@@ -768,13 +918,13 @@ class CallActivity : Activity() {
     companion object {
         private const val REQ_SHARE = 42
         private const val CTRL = 0x73303030 // translucent graphite for control buttons over video
-        private const val CALL_BG = 0xFF070707.toInt()
+        private val CALL_BG = C.night
         private const val TILE_W = 112
         private const val TILE_H = 199
         private const val STRIP_TILE_W = 72
         private const val STRIP_TILE_H = 128
         private const val STRIP_H = 140
-        private const val CONTROLS_H = 100
+        private const val CONTROLS_H = 150
         private const val EDGE = 10
     }
 }

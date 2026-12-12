@@ -33,7 +33,7 @@ class NewChatActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         groupMode = intent.getBooleanExtra("group", false)
-        val col = vbox().apply { setBackgroundColor(C.bg) }
+        val col = vbox().apply { wallpaper() }
         val (bar, _, sub) = headerBar(if (groupMode) "New group" else "New chat", if (groupMode) "Select members" else "Search people", back = true)
         if (groupMode) bar.addAction(roundButton(com.callingapp.R.drawable.ic_check, fill = C.accent, tint = C.onAccent) { nextGroup() })
         col.addView(bar)

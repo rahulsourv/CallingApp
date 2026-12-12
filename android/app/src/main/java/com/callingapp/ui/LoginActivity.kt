@@ -56,7 +56,7 @@ class LoginActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        root = ScrollView(this).apply { setBackgroundColor(C.bg); isFillViewport = true }
+        root = ScrollView(this).apply { wallpaper(); isFillViewport = true }
         applyInsets(root)
         setContentView(root)
         when {
@@ -68,51 +68,82 @@ class LoginActivity : Activity() {
 
     // ---------------------------------------------------------------- screens
 
-    private fun page(): LinearLayout = vbox().apply {
-        setPadding(dp(28), dp(56), dp(28), dp(24))
+    /** A screen: optional chevron back at the top, then content; every screen builds in like a timeline. */
+    private fun page(back: (() -> Unit)? = null): LinearLayout = vbox().apply {
+        setPadding(dp(22), dp(8), dp(22), dp(20))
         root.removeAllViews(); root.addView(this)
-        post { staggerChildren(each = 65, y = 26f) } // every screen builds in like a GSAP timeline
+        addView(if (back != null) backChevron { back() } else View(this@LoginActivity), lp(dp(44), dp(44)).apply { leftMargin = -dp(8) })
+        post { staggerChildren(each = 65, y = 26f) }
     }
 
+    /** Centred big title and grey subtitle, like iOS set-up screens. */
     private fun title(col: LinearLayout, t: String, sub: CharSequence) {
-        col.addView(label(t, 26f, C.text, bold = true))
-        col.addView(label(sub, 15f, C.sub).apply { setPadding(0, dp(8), 0, dp(32)); setLineSpacing(0f, 1.2f) })
+        col.addView(bigTitle(t, 28f).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).apply { topMargin = dp(44) })
+        col.addView(label(sub, 17f, C.sub).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(14), dp(8), dp(36)); setLineSpacing(0f, 1.15f) }, lp(MATCH, WRAP))
     }
 
-    private fun status(col: LinearLayout) = label("", 14f, C.danger).also {
+    private fun status(col: LinearLayout) = label("", 14.5f, C.danger).also {
+        it.gravity = Gravity.CENTER
         col.addView(it, lp(MATCH, WRAP).apply { topMargin = dp(14) })
+    }
+
+    /** Plain, borderless input that sits inside a glass card. */
+    private fun bare(hint: String, value: String, type: Int) = field(hint, value, type).apply {
+        background = null; setPadding(0, dp(18), 0, dp(18)); textSize = 20f
     }
 
     private fun showPhone() {
         val col = page()
-        col.addView(android.widget.ImageView(this).apply { setImageResource(R.drawable.ic_launcher) }, lp(dp(64), dp(64)).apply { bottomMargin = dp(28) })
-        title(col, "Enter your phone number", "We'll send you a 6-digit code to verify it's you.")
+        title(col, "Enter your phone number", "Enter your phone number to log in")
 
-        val cc = field("+91", "+91", InputType.TYPE_CLASS_PHONE).apply {
-            gravity = Gravity.CENTER; filters = arrayOf(InputFilter.LengthFilter(5))
+        // one frosted card: country row (tap to pick), hairline, "+91  Phone number"
+        val card = vbox().apply { background = glass(dp(20).toFloat()); setPadding(dp(22), 0, 0, 0) }
+        val country = label(countryFor("+91"), 20f, C.text)
+        val countryRow = hbox().apply {
+            setPadding(0, dp(18), dp(18), dp(18))
+            background = ripple(null)
+            addView(country, lp(0, WRAP, 1f))
+            addView(icon(R.drawable.ic_chevron_right, C.iconOff, 20))
         }
-        val num = field("Phone number", "", InputType.TYPE_CLASS_PHONE).apply { filters = arrayOf(InputFilter.LengthFilter(15)) }
-        col.addView(hbox().apply {
-            addView(cc, lp(dp(84), WRAP))
-            addView(num, lp(0, WRAP, 1f).apply { leftMargin = dp(10) })
+        card.addView(countryRow, lp(MATCH, WRAP))
+        card.addView(View(this).apply { setBackgroundColor(C.divider) }, lp(MATCH, 1))
+        val cc = bare("+", "+91", InputType.TYPE_CLASS_PHONE).apply { filters = arrayOf(InputFilter.LengthFilter(5)) }
+        val num = bare("Phone number", "", InputType.TYPE_CLASS_PHONE).apply { filters = arrayOf(InputFilter.LengthFilter(15)) }
+        card.addView(hbox().apply {
+            addView(cc, lp(WRAP, WRAP).apply { rightMargin = dp(14) })
+            addView(num, lp(0, WRAP, 1f))
+        }, lp(MATCH, WRAP))
+        col.addView(card, lp(MATCH, WRAP))
+        cc.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { country.text = countryFor(s.toString()) }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
+        countryRow.setOnClickListener {
+            android.app.AlertDialog.Builder(this).setTitle("Choose a country")
+                .setItems(COUNTRIES.map { "${it.first}  (${it.second})" }.toTypedArray()) { _, i ->
+                    cc.setText(COUNTRIES[i].second); num.requestFocus()
+                }.show()
+        }
         val st = status(col)
 
         val server = field("Server (https://… or host:port)", app.prefs.server).apply { visibility = View.GONE }
         val serverLink = label("Server: ${app.prefs.server}", 13f, C.sub).apply {
-            setPadding(0, dp(18), 0, dp(6))
+            gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(6))
             setOnClickListener { visibility = View.GONE; server.visibility = View.VISIBLE }
         }
 
         col.addView(View(this), lp(1, 0, 1f))
-        col.addView(serverLink); col.addView(server)
-        val go = pillButton("Continue") {}
-        col.addView(go, lp(MATCH, WRAP).apply { topMargin = dp(12) })
-        col.addView(orDivider(), lp(MATCH, WRAP).apply { topMargin = dp(18) })
-        col.addView(pillButton("Continue with email", C.surface2) {
-            if (server.visibility == View.VISIBLE) app.prefs.server = server.text.toString().trim()
-            showEmail(signUp = false)
-        }.apply { setTextColor(C.text) }, lp(MATCH, WRAP).apply { topMargin = dp(18) })
+        val go = pillButton("Next") {}
+        col.addView(go, lp(MATCH, WRAP).apply { topMargin = dp(24) })
+        col.addView(label("Use email instead", 16f, C.accentHi, weight = 500).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(4))
+            setOnClickListener {
+                if (server.visibility == View.VISIBLE) app.prefs.server = server.text.toString().trim()
+                showEmail(signUp = false)
+            }
+        }, lp(MATCH, WRAP))
+        col.addView(serverLink, lp(MATCH, WRAP)); col.addView(server, lp(MATCH, WRAP))
 
         fun submit() {
             if (busy) return
@@ -142,30 +173,25 @@ class LoginActivity : Activity() {
         num.requestFocus()
     }
 
-    /** "──── or ────" between the two sign-in options. */
-    private fun orDivider() = hbox().apply {
-        addView(View(this@LoginActivity).apply { setBackgroundColor(C.divider) }, lp(0, dp(1), 1f))
-        addView(label("or", 13.5f, C.sub).apply { setPadding(dp(14), 0, dp(14), 0) })
-        addView(View(this@LoginActivity).apply { setBackgroundColor(C.divider) }, lp(0, dp(1), 1f))
-    }
+    /** Country name for a calling code ("+91" -> "India"). */
+    private fun countryFor(cc: String) = COUNTRIES.firstOrNull { it.second == cc.trim() }?.first ?: "Country code"
 
     /** Second option: email + password. signUp switches between "Sign in" and "Create account". */
     private fun showEmail(signUp: Boolean) {
-        val col = page()
-        col.addView(roundButton(R.drawable.ic_back) { showPhone() }.apply { layoutParams = lp(dp(44), dp(44)).apply { bottomMargin = dp(24) } })
+        val col = page { showPhone() }
         title(col, if (signUp) "Create an account" else "Sign in with email",
             if (signUp) "Use your email and a password of at least 8 characters." else "Enter the email and password you signed up with.")
 
         val email = field("Email", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
         val pwType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        fun hidden(f: EditText) = f.apply { transformationMethod = android.text.method.PasswordTransformationMethod.getInstance(); typeface = android.graphics.Typeface.DEFAULT }
+        fun hidden(f: EditText) = f.apply { transformationMethod = android.text.method.PasswordTransformationMethod.getInstance(); typeface = sf(400) }
         val pw = hidden(field("Password", "", pwType))
         val pw2 = hidden(field("Confirm password", "", pwType))
         col.addView(email)
         col.addView(pw, lp(MATCH, WRAP).apply { topMargin = dp(12) })
         if (signUp) col.addView(pw2, lp(MATCH, WRAP).apply { topMargin = dp(12) })
-        val show = label("Show password", 14f, C.accentHi, bold = true).apply {
-            setPadding(0, dp(12), dp(12), dp(4))
+        val show = label("Show password", 15f, C.accentHi, weight = 500).apply {
+            setPadding(dp(6), dp(14), dp(12), dp(4))
             setOnClickListener {
                 val isHidden = pw.transformationMethod is android.text.method.PasswordTransformationMethod
                 for (f in listOf(pw, pw2)) {
@@ -181,7 +207,7 @@ class LoginActivity : Activity() {
 
         val go = pillButton(if (signUp) "Create account" else "Sign in") {}
         col.addView(go, lp(MATCH, WRAP).apply { topMargin = dp(12) })
-        col.addView(label(if (signUp) "Already have an account? Sign in" else "New here? Create an account", 14.5f, C.accentHi, bold = true).apply {
+        col.addView(label(if (signUp) "Already have an account? Sign in" else "New here? Create an account", 16f, C.accentHi, weight = 500).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(8))
             setOnClickListener { showEmail(!signUp) }
         }, lp(MATCH, WRAP))
@@ -210,14 +236,13 @@ class LoginActivity : Activity() {
     }
 
     private fun showCode() {
-        val col = page()
-        col.addView(iconButton(R.drawable.ic_back) { showPhone() }, lp(dp(48), dp(48)).apply { bottomMargin = dp(16); leftMargin = -dp(12) })
+        val col = page { showPhone() }
         title(col, "Verify your number",
             if (useFirebase) "Enter the code we sent by SMS to $phone"
             else "Dev mode: the 6-digit code for $phone is printed in the server log.")
 
         val code = field("", "", InputType.TYPE_CLASS_NUMBER).apply {
-            gravity = Gravity.CENTER; textSize = 28f; letterSpacing = 0.5f
+            gravity = Gravity.CENTER; textSize = 30f; letterSpacing = 0.5f; typeface = sf(600); setTextColor(C.navy)
             filters = arrayOf(InputFilter.LengthFilter(6)); hint = "––––––"
         }
         col.addView(code, lp(MATCH, WRAP))
@@ -253,7 +278,7 @@ class LoginActivity : Activity() {
                 catch (e: Api.ApiError) { fail(st, e.message) }
             }
         }
-        col.addView(pillButton("Verify") { submit() }, lp(MATCH, WRAP))
+        col.addView(pillButton("Verify") { submit() }, lp(MATCH, WRAP).apply { topMargin = dp(24) })
         code.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) { if (s?.length == 6) submit() }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -282,7 +307,7 @@ class LoginActivity : Activity() {
                 catch (e: Api.ApiError) { fail(st, e.message) }
             }
         }
-        col.addView(pillButton("Done") { submit() }, lp(MATCH, WRAP))
+        col.addView(pillButton("Done") { submit() }, lp(MATCH, WRAP).apply { topMargin = dp(24) })
         name.setOnEditorActionListener { _, _, _ -> submit(); true }
         name.requestFocus()
     }
@@ -345,5 +370,14 @@ class LoginActivity : Activity() {
     private fun goHome() {
         startActivity(Intent(this, HomeActivity::class.java))
         finish()
+    }
+
+    companion object {
+        private val COUNTRIES = listOf(
+            "India" to "+91", "United States" to "+1", "United Kingdom" to "+44", "Bangladesh" to "+880",
+            "Nepal" to "+977", "Sri Lanka" to "+94", "Pakistan" to "+92", "United Arab Emirates" to "+971",
+            "Saudi Arabia" to "+966", "Qatar" to "+974", "Singapore" to "+65", "Malaysia" to "+60",
+            "Australia" to "+61", "Germany" to "+49", "France" to "+33", "Japan" to "+81",
+        )
     }
 }

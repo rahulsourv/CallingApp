@@ -28,34 +28,85 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Colours: black, yellow and white with a touch of red. Glass surfaces sit on top (see glass()). */
+/**
+ * Colours: soft sky blue and warm sand waves behind frosted white glass, deep navy text and a
+ * strong blue for actions. Calls switch to the night version: navy with cream controls.
+ */
 object C {
-    const val isDark = true
-    const val bg = 0xFF070707.toInt()          // screen background
-    const val chatBg = 0xFF0C0C0C.toInt()      // behind chat bubbles
-    const val surface = 0xFF181818.toInt()     // search pill, input, cards
-    const val surface2 = 0xFF242424.toInt()    // pressed / secondary fills
-    const val stroke = 0x24FFFFFF               // hairline borders
+    const val isDark = false
+    const val bg = 0xFFE6EFF7.toInt()          // fallback behind the wave wallpaper
+    const val chatBg = 0xFFFDF8EA.toInt()      // behind chat bubbles (under the doodles)
+    const val surface = 0xB3FFFFFF.toInt()     // search pill, input, cards: frosted white
+    const val surface2 = 0xD9FFFFFF.toInt()    // pressed / secondary fills
+    const val stroke = 0x26FFFFFF               // hairline borders
     const val panel = surface
-    const val header = bg
-    const val accent = 0xFFFFD21F.toInt()      // signal yellow: new chat, send, selected tab
-    const val onAccent = 0xFF0A0A0A.toInt()    // text and icons on yellow
-    const val accentHi = 0xFFFFD21F.toInt()    // yellow text and icons on black
-    const val accentSoft = 0x33FFD21F           // selected chip / nav pill
-    const val text = 0xFFFFFFFF.toInt()
-    const val sub = 0xFF9C9C9C.toInt()
-    const val icon = 0xFFDADADA.toInt()
-    const val bubbleOut = accent
-    const val bubbleIn = 0xFF1C1C1C.toInt()
-    const val tickBlue = 0xFF0A0A0A.toInt()     // read ticks on a yellow bubble
-    const val divider = 0xFF1E1E1E.toInt()
-    const val danger = 0xFFE10600.toInt()      // the little red: hang up, missed, unread, LIVE
-    const val ok = accent
+    const val header = 0x00000000
+    const val accent = 0xFF1F4FD8.toInt()      // action blue: Next, send, +
+    const val onAccent = 0xFFFFFFFF.toInt()    // text and icons on blue
+    const val accentHi = 0xFF1F4FD8.toInt()    // blue text and icons on light
+    const val accentSoft = 0xFFCFE2F7.toInt()  // selected chip
+    const val navy = 0xFF14254A.toInt()        // titles, selected tab
+    const val text = 0xFF0E1526.toInt()
+    const val sub = 0xFF6A7183.toInt()
+    const val icon = 0xFF1E3A6E.toInt()
+    const val iconOff = 0xFF8A93A6.toInt()     // unselected tab
+    const val bubbleOut = 0xFFD3E5FB.toInt()   // my messages: pale blue
+    const val bubbleIn = 0xFFFFFFFF.toInt()
+    const val onBubble = text
+    const val tickBlue = 0xFF2E6FE0.toInt()     // read ticks
+    const val badgeBlue = 0xFF2457C5.toInt()
+    const val divider = 0x1F14254A
+    const val danger = 0xFFE5484D.toInt()      // hang up, missed calls
+    const val ok = 0xFF34C759.toInt()          // answer
     const val chip = surface
-    const val ripple = 0x29FFFFFF
-    private val avatarColors = intArrayOf(0xFF3A3A3A.toInt(), 0xFF5A4A12.toInt(), 0xFF4A1414.toInt(), 0xFF2E2E2E.toInt(),
-        0xFF6B5A16.toInt(), 0xFF3D3D3D.toInt(), 0xFF5C1818.toInt(), 0xFF4B4B4B.toInt(), 0xFF7A6514.toInt(), 0xFF262626.toInt())
+    const val ripple = 0x1A1F4FD8
+
+    // night palette for call screens
+    const val night = 0xFF0D1A36.toInt()
+    const val nightGlass = 0x33FFFFFF
+    const val cream = 0xFFF8F0DA.toInt()
+    const val onCream = 0xFF14254A.toInt()
+    const val gold = 0xFFE3B95C.toInt()
+    const val sky = 0xFF5B8BD6.toInt()
+
+    private val avatarColors = intArrayOf(0xFF7FA6DB.toInt(), 0xFFE2BC6E.toInt(), 0xFF6E93CC.toInt(), 0xFFD4AA62.toInt(),
+        0xFF96B6DE.toInt(), 0xFFC79E5E.toInt(), 0xFF5E86C2.toInt(), 0xFFE6C88C.toInt(), 0xFF89A9D2.toInt(), 0xFFB99459.toInt())
     fun avatar(id: Long) = avatarColors[(id % avatarColors.size).toInt().let { if (it < 0) -it else it }]
+}
+
+/** SF Pro in four weights (400 regular … 700 bold) plus the display cut for big titles. */
+fun Context.sf(weight: Int = 400): Typeface = resources.getFont(when {
+    weight >= 700 -> R.font.sf_text_bold
+    weight >= 600 -> R.font.sf_text_semibold
+    weight >= 500 -> R.font.sf_text_medium
+    else -> R.font.sf_text_regular
+})
+
+fun Context.sfDisplay(): Typeface = resources.getFont(R.font.sf_display_bold)
+
+/** Wave wallpaper behind a screen: light for the app, dark for calls. */
+fun View.wallpaper(dark: Boolean = false) {
+    background = WallpaperDrawable(context, if (dark) R.drawable.bg_waves_dark else R.drawable.bg_waves_light)
+}
+
+/** Draws a picture centre-cropped to the view (BitmapDrawable would stretch it). */
+class WallpaperDrawable(ctx: Context, res: Int) : android.graphics.drawable.Drawable() {
+    private val bmp = cache.getOrPut(res) { android.graphics.BitmapFactory.decodeResource(ctx.resources, res) }
+    companion object { private val cache = HashMap<Int, android.graphics.Bitmap>() } // shared by every screen
+    private val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+    private val m = android.graphics.Matrix()
+
+    override fun onBoundsChange(b: android.graphics.Rect) {
+        val s = maxOf(b.width() / bmp.width.toFloat(), b.height() / bmp.height.toFloat())
+        m.setScale(s, s)
+        m.postTranslate(b.left + (b.width() - bmp.width * s) / 2f, b.top + (b.height() - bmp.height * s) / 2f)
+    }
+
+    override fun draw(c: android.graphics.Canvas) = c.drawBitmap(bmp, m, paint)
+    override fun setAlpha(a: Int) { paint.alpha = a }
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) { paint.colorFilter = cf }
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
 }
 
 /**
@@ -78,9 +129,9 @@ class LiquidGlass(private val radius: Float, private val dark: Boolean, private 
     override fun onBoundsChange(b: android.graphics.Rect) {
         r.set(b)
         fill.shader = null
-        fill.color = tint ?: if (dark) 0x1FFFFFFF else 0xF2FFFFFF.toInt()
+        fill.color = tint ?: if (dark) 0x2EFFFFFF else 0xB8FFFFFF.toInt()
         edge.strokeWidth = 1f
-        edge.color = if (tint != null) 0x00000000 else if (dark) 0x17FFFFFF else 0x14000000
+        edge.color = if (tint != null) 0x00000000 else if (dark) 0x1FFFFFFF else 0x99FFFFFF.toInt()
     }
 
     override fun draw(c: android.graphics.Canvas) {
@@ -107,7 +158,7 @@ private fun lighten(c: Int, f: Float): Int {
 fun View.glassBg(radiusDp: Int, dark: Boolean = false, tint: Int? = null, elevationDp: Int = 4) {
     val d = context.resources.displayMetrics.density
     val mask = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = radiusDp * d }
-    background = RippleDrawable(ColorStateList.valueOf(if (tint != null) 0x33000000 else 0x33FFFFFF), glass(radiusDp * d, dark, tint), mask)
+    background = RippleDrawable(ColorStateList.valueOf(if (tint != null || !dark) 0x22000000 else 0x33FFFFFF), glass(radiusDp * d, dark, tint), mask)
     elevation = elevationDp * d
     pressScale()
 }
@@ -128,12 +179,18 @@ fun circle(color: Int) = GradientDrawable().apply { shape = GradientDrawable.OVA
 
 fun ripple(content: android.graphics.drawable.Drawable?) = RippleDrawable(ColorStateList.valueOf(C.ripple), content, null)
 
-fun Context.label(s: CharSequence = "", sp: Float = 15f, color: Int = C.text, bold: Boolean = false, lines: Int = 0) = TextView(this).apply {
+fun Context.label(s: CharSequence = "", sp: Float = 15f, color: Int = C.text, bold: Boolean = false, lines: Int = 0,
+                  weight: Int = if (bold) 600 else 400) = TextView(this).apply {
     text = s
     setTextColor(color)
     setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
-    if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    typeface = sf(weight)
     if (lines > 0) { maxLines = lines; ellipsize = TextUtils.TruncateAt.END }
+}
+
+/** Big bold title ("Chats", "Enter your phone number"). */
+fun Context.bigTitle(s: String, sp: Float = 34f, color: Int = C.navy) = label(s, sp, color).apply {
+    typeface = sfDisplay(); letterSpacing = -0.01f
 }
 
 fun Context.vbox() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -149,8 +206,12 @@ fun Context.avatar(name: String, id: Long, sizeDp: Int) = TextView(this).apply {
     gravity = Gravity.CENTER
     setTextColor(Color.WHITE)
     setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeDp * 0.36f)
-    typeface = Typeface.DEFAULT_BOLD
-    background = circle(C.avatar(id))
+    typeface = sf(600)
+    val base = C.avatar(id)
+    background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(lighten(base, 0.25f), base)).apply {
+        shape = GradientDrawable.OVAL
+        if (sizeDp >= 40) setStroke(dp(2), 0xD9FFFFFF.toInt()) // soft white ring, like a photo frame
+    }
     layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
 }
 
@@ -181,20 +242,20 @@ fun Context.roundButton(res: Int, sizeDp: Int = 44, fill: Int? = null, tint: Int
         setOnClickListener { onClick() }
     }
 
-/** Filter chip ("All", "Unread", …): soft green when selected, glass otherwise. */
-fun Context.chip(text: String, selected: Boolean, onClick: () -> Unit) = label(text, 14f, if (selected) C.accentHi else C.text, bold = selected).apply {
-    setPadding(dp(16), dp(7), dp(16), dp(7))
-    if (selected) { background = ripple(rounded(C.accentSoft, dp(18).toFloat())); elevation = 0f }
-    else glassBg(18, elevationDp = 2)
+/** Filter chip ("All", "Unread", …): pale blue when selected, frosted glass otherwise. */
+fun Context.chip(text: String, selected: Boolean, onClick: () -> Unit) = label(text, 16f, if (selected) C.navy else C.sub, weight = 500).apply {
+    setPadding(dp(18), dp(8), dp(18), dp(8))
+    if (selected) { background = ripple(rounded(C.accentSoft, dp(20).toFloat())); elevation = 0f }
+    else glassBg(20, elevationDp = 0)
     setOnClickListener { onClick() }
 }
 
 /** Unread counter bubble. */
-fun Context.badge(n: Int) = label(if (n > 99) "99+" else n.toString(), 12f, Color.WHITE, bold = true).apply {
+fun Context.badge(n: Int) = label(if (n > 99) "99+" else n.toString(), 13f, Color.WHITE, bold = true).apply {
     gravity = Gravity.CENTER
-    minWidth = dp(22); minHeight = dp(22)
-    setPadding(dp(6), 0, dp(6), 0)
-    background = rounded(C.danger, dp(11).toFloat())
+    minWidth = dp(24); minHeight = dp(24)
+    setPadding(dp(7), 0, dp(7), 0)
+    background = rounded(C.badgeBlue, dp(12).toFloat())
 }
 
 /** Inline icon for text (message ticks, call log arrows). */
@@ -205,23 +266,22 @@ fun Context.iconSpan(res: Int, tint: Int, sizePx: Int): CharSequence {
     return SpannableString(" ").apply { setSpan(ImageSpan(d, ImageSpan.ALIGN_BASELINE), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
 }
 
-/** Message status ticks. onAccent: drawn on a yellow (outgoing) bubble. */
-fun Context.ticks(status: Int, sizePx: Int, onAccent: Boolean = false): CharSequence {
-    val dim = if (onAccent) 0x8C000000.toInt() else C.sub
-    return when (status) {
-        MsgStatus.PENDING -> iconSpan(R.drawable.ic_clock, dim, sizePx)
-        MsgStatus.SENT -> iconSpan(R.drawable.ic_check, dim, sizePx)
-        MsgStatus.DELIVERED -> iconSpan(R.drawable.ic_done_all, dim, sizePx)
-        else -> iconSpan(R.drawable.ic_done_all, if (onAccent) C.danger else C.accentHi, sizePx)
-    }
+/** Message status ticks (grey, blue once read). */
+fun Context.ticks(status: Int, sizePx: Int, @Suppress("UNUSED_PARAMETER") onAccent: Boolean = false): CharSequence = when (status) {
+    MsgStatus.PENDING -> iconSpan(R.drawable.ic_clock, C.sub, sizePx)
+    MsgStatus.SENT -> iconSpan(R.drawable.ic_check, C.sub, sizePx)
+    MsgStatus.DELIVERED -> iconSpan(R.drawable.ic_done_all, C.sub, sizePx)
+    else -> iconSpan(R.drawable.ic_done_all, C.tickBlue, sizePx)
 }
 
-fun Context.pillButton(text: String, color: Int = C.accent, onClick: () -> Unit) = label(text, 15.5f, if (color == C.accent) C.onAccent else C.text, bold = true).apply {
-    gravity = Gravity.CENTER
-    setPadding(dp(20), dp(14), dp(20), dp(14))
-    glassBg(26, tint = color, elevationDp = 3)
-    setOnClickListener { onClick() }
-}
+/** Big rounded action button ("Next"): solid blue by default, frosted glass for secondary ones. */
+fun Context.pillButton(text: String, color: Int = C.accent, onClick: () -> Unit) =
+    label(text, 18f, if (color == C.accent || color == C.danger) C.onAccent else C.navy, weight = 600).apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(20), dp(16), dp(20), dp(16))
+        if (color == C.surface2 || color == C.surface) glassBg(22, elevationDp = 0) else glassBg(22, tint = color, elevationDp = 2)
+        setOnClickListener { onClick() }
+    }
 
 fun Context.field(hint: String, value: String = "", type: Int = android.text.InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
     this.hint = hint
@@ -229,23 +289,36 @@ fun Context.field(hint: String, value: String = "", type: Int = android.text.Inp
     inputType = type
     setTextColor(C.text)
     setHintTextColor(C.sub)
-    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-    background = rounded(C.surface, dp(16).toFloat())
-    setPadding(dp(16), dp(14), dp(16), dp(14))
+    setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+    typeface = sf(400)
+    background = glass(dp(18).toFloat())
+    setPadding(dp(20), dp(17), dp(20), dp(17))
     isSingleLine = true
 }
 
-/** Header: round back button, avatar, title + subtitle. Add round action buttons to the returned bar. */
+/** Plain chevron back button (no circle), navy on light screens. */
+fun Context.backChevron(tint: Int = C.navy, onClick: () -> Unit) = ImageView(this).apply {
+    setImageResource(R.drawable.ic_chevron_left)
+    imageTintList = ColorStateList.valueOf(tint)
+    scaleType = ImageView.ScaleType.FIT_CENTER
+    setPadding(dp(8), dp(8), dp(8), dp(8))
+    background = RippleDrawable(ColorStateList.valueOf(C.ripple), null, circle(Color.WHITE))
+    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+    contentDescription = "Back"
+    setOnClickListener { onClick() }
+}
+
+/** Header: chevron back, avatar, title + subtitle. Add plain icon actions to the returned bar. */
 fun Activity.headerBar(title: String, subtitle: String? = null, back: Boolean = false, avatarFor: Pair<String, Long>? = null): Triple<LinearLayout, TextView, TextView> {
-    val bar = hbox().apply { setBackgroundColor(C.header); setPadding(dp(14), dp(8), dp(14), dp(8)); minimumHeight = dp(64) }
-    if (back) bar.addView(roundButton(R.drawable.ic_back) { finish() }.also { (it.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(10) })
-    else bar.addView(View(this), lp(dp(4), 1))
+    val bar = hbox().apply { setBackgroundColor(C.header); setPadding(dp(8), dp(6), dp(12), dp(8)); minimumHeight = dp(64) }
+    if (back) bar.addView(backChevron { finish() }.also { (it.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(8) })
+    else bar.addView(View(this), lp(dp(8), 1))
     if (avatarFor != null) {
-        bar.addView(avatar(avatarFor.first, avatarFor.second, 42).also { (it.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(12) })
+        bar.addView(avatar(avatarFor.first, avatarFor.second, 44).also { (it.layoutParams as LinearLayout.LayoutParams).rightMargin = dp(12) })
     }
     val titles = vbox()
-    val t = label(title, 18.5f, bold = true, lines = 1)
-    val s = label(subtitle ?: "", 13f, C.sub, lines = 1).apply { visibility = if (subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE }
+    val t = label(title, 19f, C.navy, weight = 600, lines = 1)
+    val s = label(subtitle ?: "", 14f, C.sub, lines = 1).apply { visibility = if (subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE }
     titles.addView(t); titles.addView(s)
     bar.addView(titles, lp(0, WRAP, 1f))
     return Triple(bar, t, s)

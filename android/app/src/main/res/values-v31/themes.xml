@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#FF1F4FD8</item>
+        <item name="android:colorPrimary">#FF1F4FD8</item>
         <item name="android:windowAnimationStyle">@style/ScreenMotion</item>
-        <item name="android:windowBackground">#FF070707</item>
-        <item name="android:windowSplashScreenBackground">#FF070707</item>
+        <item name="android:windowBackground">#FFE6EFF7</item>
+        <item name="android:fontFamily">@font/sf_pro</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowSplashScreenBackground">#FFE6EFF7</item>
     </style>
 </resources>
